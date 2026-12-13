@@ -34,6 +34,9 @@ Set `DATABASE_URL` in `.env` to a PostgreSQL connection URL that uses the
 Replace the placeholders locally; do not commit real credentials. The engine
 uses connection pre-ping, does not echo SQL or bound parameters, and is shared
 between requests. Database sessions are closed by the FastAPI dependency.
+The application always loads `backend/.env` relative to the backend project,
+regardless of the command's current working directory. Exported environment
+variables still take precedence over values in the file.
 
 Set `JWT_SECRET_KEY` in the ignored local `.env` to a random value of at least
 32 characters. Generate one locally with:
