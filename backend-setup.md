@@ -17,7 +17,7 @@ Before changing files:
 ## 2. Confirmed product decisions
 
 - Backend: Python 3 and FastAPI, modular architecture.
-- Database: PostgreSQL database `smart_inventory_db`.
+- Database: PostgreSQL database `smart_inventory-db`.
 - Persistence: SQLAlchemy ORM and Alembic migrations.
 - Authentication: JWT access tokens; login accepts email **or** username; passwords are securely hashed.
 - Roles: Admin, Inventory Manager, Employee, with server-enforced permissions below.
@@ -72,7 +72,7 @@ Read configuration from environment variables using typed settings. Supply a saf
 ```dotenv
 APP_ENV=development
 API_V1_PREFIX=/api/v1
-DATABASE_URL=postgresql+psycopg://<user>:<password>@localhost:5432/smart_inventory_db
+DATABASE_URL=postgresql+psycopg://<user>:<password>@localhost:5432/smart_inventory-db
 JWT_SECRET_KEY=replace-with-a-long-random-secret
 JWT_ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=30
@@ -346,7 +346,7 @@ Provide:
 
 - Dependency manifest with pinned/compatible direct dependencies.
 - `.env.example` only; no real secrets.
-- Instructions to create PostgreSQL database `smart_inventory_db`, configure `DATABASE_URL`, install dependencies, apply `alembic upgrade head`, and run FastAPI locally.
+- Instructions to create PostgreSQL database `smart_inventory-db`, configure `DATABASE_URL`, install dependencies, apply `alembic upgrade head`, and run FastAPI locally.
 - Alembic configuration wired to application settings and model metadata; do not use `create_all` as a replacement for migrations in normal startup.
 - Safe bootstrap-admin instructions; no hard-coded password.
 - Optional seed script for demo categories/products/users that clearly labels demo data and never silently mixes it with imported dataset records.

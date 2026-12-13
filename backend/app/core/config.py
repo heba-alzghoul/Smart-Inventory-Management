@@ -14,9 +14,7 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     api_v1_prefix: str = "/api/v1"
-    database_url: str = (
-        "postgresql+psycopg://<user>:<password>@localhost:5432/smart_inventory_db"
-    )
+    database_url: str = ""
     jwt_secret_key: str = "replace-with-a-long-random-secret"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = Field(default=30, ge=1)
@@ -40,9 +38,14 @@ class Settings(BaseSettings):
                 raise RuntimeError(
                     "JWT_SECRET_KEY must be replaced outside development."
                 )
-            if "<user>" in self.database_url or "<password>" in self.database_url:
+            if (
+                not self.database_url.strip()
+                or "<user>" in self.database_url
+                or "<password>" in self.database_url
+            ):
                 raise RuntimeError(
-                    "DATABASE_URL must not contain placeholders outside development."
+                    "DATABASE_URL must be configured without placeholders "
+                    "outside development."
                 )
 
 

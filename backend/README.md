@@ -1,7 +1,8 @@
 # Smart Inventory Backend - Phase 2 Foundation
 
-This directory contains the backend foundation only. Authentication, master data,
-inventory operations, sales orders, and forecasting are not implemented.
+This directory contains the backend foundation and initial User persistence
+model. Authentication, master data, inventory operations, sales orders, and
+forecasting are not implemented.
 
 ## Python environment
 
@@ -16,7 +17,8 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[test]"
 ```
 
-The foundation does not connect to PostgreSQL during startup or testing.
+The application does not connect to PostgreSQL during startup. The database
+engine is created on first use of the database dependency.
 
 ## Configuration
 
@@ -26,9 +28,43 @@ Copy the safe placeholder file:
 Copy-Item .env.example .env
 ```
 
-Set `DATABASE_URL` only when preparing a real application database. Do not
-use placeholder credentials against the existing database. The backend must not
-drop or recreate `smart_inventory_db`; this phase makes no database changes.
+Set `DATABASE_URL` in `.env` to a PostgreSQL connection URL that uses the
+`psycopg` driver, for example
+`postgresql+psycopg://<user>:<password>@localhost:5432/smart_inventory-db`.
+Replace the placeholders locally; do not commit real credentials. The engine
+uses connection pre-ping, does not echo SQL or bound parameters, and is shared
+between requests. Database sessions are closed by the FastAPI dependency.
+
+## Database and migrations
+
+Use the existing `smart_inventory-db` PostgreSQL database and configure the
+local `.env` from the existing settings. Alembic reads those typed settings
+and compares the imported ORM metadata, including the User model.
+At this phase, autogeneration ignores existing database tables that are not
+represented by ORM models, so the legacy schema is not dropped.
+
+The initial migration, `2c7e1ade1e19_migrate_legacy_users.py`, was generated
+against the existing legacy schema. It updates only the `users` table and
+refuses to proceed if that table contains accounts, because usernames and
+current role values cannot be inferred. It expects the legacy `users` table
+with `role_id` and `password_hash`; it is not a blank-database bootstrap.
+Apply it with:
+
+```powershell
+alembic upgrade head
+```
+
+For later model changes, generate a new revision with
+`alembic revision --autogenerate -m "describe change"` command, review it, and
+then apply it with `alembic upgrade head`. Do not use SQLAlchemy `create_all`
+or execute the legacy `database/schema/create_tables.sql` as a substitute for
+Alembic migrations. If the target database already contains tables, inspect its
+schema and migration state before autogenerating or applying changes.
+
+The initial User role values are `ADMIN`, `INVENTORY_MANAGER`, and `EMPLOYEE`.
+Username and email uniqueness is enforced case-insensitively by database
+indexes. PostgreSQL connectivity and migration application require a real
+database URL and are not performed during application startup.
 
 JWT and CORS settings are typed foundation configuration. JWT behavior is not
 implemented in this phase.

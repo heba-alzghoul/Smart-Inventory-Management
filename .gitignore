@@ -1,2 +1,14 @@
-# Large processed ML datasets
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Environment variables
+.env
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Processed ML datasets
 demand-forecasting/data/processed/

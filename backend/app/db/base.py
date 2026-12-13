@@ -1,7 +1,4 @@
-"""Shared SQLAlchemy declarative base.
-
-ORM models will inherit from this base in a later backend phase.
-"""
+"""Shared SQLAlchemy declarative base for ORM models."""
 
 from sqlalchemy.orm import DeclarativeBase
 
