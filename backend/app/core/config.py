@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     api_v1_prefix: str = "/api/v1"
     database_url: str = ""
-    jwt_secret_key: str = "replace-with-a-long-random-secret"
+    jwt_secret_key: SecretStr = SecretStr("")
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = Field(default=30, ge=1)
     cors_origins: list[str] = Field(
@@ -32,11 +32,20 @@ class Settings(BaseSettings):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
         return value
 
+    @field_validator("jwt_algorithm")
+    @classmethod
+    def validate_jwt_algorithm(cls, value: str) -> str:
+        if value not in {"HS256", "HS384", "HS512"}:
+            raise ValueError("JWT_ALGORITHM must be a supported HMAC algorithm.")
+        return value
+
     def validate_runtime_config(self) -> None:
         if self.app_env.lower() in {"production", "prod"}:
-            if "replace-with" in self.jwt_secret_key:
+            secret = self.jwt_secret_key.get_secret_value()
+            if len(secret) < 32 or "replace-with" in secret:
                 raise RuntimeError(
-                    "JWT_SECRET_KEY must be replaced outside development."
+                    "JWT_SECRET_KEY must be at least 32 characters and configured "
+                    "outside development."
                 )
             if (
                 not self.database_url.strip()

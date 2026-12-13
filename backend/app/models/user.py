@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     Enum as SQLAlchemyEnum,
     Identity,
+    Integer,
     Index,
     String,
     Text,
@@ -39,7 +40,7 @@ class User(Base):
     )
 
     id: Mapped[int] = mapped_column(
-        BigInteger,
+        BigInteger().with_variant(Integer, "sqlite"),
         Identity(always=True),
         primary_key=True,
     )

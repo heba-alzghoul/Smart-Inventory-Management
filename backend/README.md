@@ -1,8 +1,8 @@
 # Smart Inventory Backend - Phase 2 Foundation
 
-This directory contains the backend foundation and initial User persistence
-model. Authentication, master data, inventory operations, sales orders, and
-forecasting are not implemented.
+This directory contains the backend foundation, User persistence model,
+authentication, and role-based user account management. Products, inventory
+operations, sales orders, and forecasting are not implemented.
 
 ## Python environment
 
@@ -35,6 +35,16 @@ Replace the placeholders locally; do not commit real credentials. The engine
 uses connection pre-ping, does not echo SQL or bound parameters, and is shared
 between requests. Database sessions are closed by the FastAPI dependency.
 
+Set `JWT_SECRET_KEY` in the ignored local `.env` to a random value of at least
+32 characters. Generate one locally with:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Copy the output into `.env`; do not put it in source control. The default
+algorithm is HS256 and access tokens expire after 30 minutes.
+
 ## Database and migrations
 
 Use the existing `smart_inventory-db` PostgreSQL database and configure the
@@ -66,8 +76,30 @@ Username and email uniqueness is enforced case-insensitively by database
 indexes. PostgreSQL connectivity and migration application require a real
 database URL and are not performed during application startup.
 
-JWT and CORS settings are typed foundation configuration. JWT behavior is not
-implemented in this phase.
+JWT and CORS settings use the existing typed configuration. JWT signing reads
+`JWT_SECRET_KEY`, `JWT_ALGORITHM`, and `ACCESS_TOKEN_EXPIRE_MINUTES`.
+
+## Authentication and staff accounts
+
+Passwords are stored as Argon2id hashes. `POST /api/v1/auth/login` accepts a
+`username` and password; the username field also accepts an email address, and
+the legacy `login` JSON property is accepted. Invalid usernames and passwords
+receive the same generic response. Use the returned bearer token for
+`GET /api/v1/auth/me` and protected routes.
+
+Only Admin users can use `/api/v1/users` to create, list, view, update, and
+activate/deactivate staff accounts. New accounts default to Employee; Admins
+may assign any defined role. The API never returns password hashes and
+prevents deactivating or demoting the final active Admin.
+
+Bootstrap the first Admin interactively after applying the database migration:
+
+```powershell
+python -m app.bootstrap_admin
+```
+
+The command prompts for account details and a password without echoing the
+password. It refuses to create another Admin if one already exists.
 
 ## Run locally
 

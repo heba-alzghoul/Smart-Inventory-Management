@@ -5,7 +5,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
-from app.core.errors import not_found_handler, validation_exception_handler
+from app.core.errors import http_exception_handler, validation_exception_handler
 from app.core.logging import configure_logging
 
 
@@ -26,7 +26,7 @@ app.add_middleware(
 )
 
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
-app.add_exception_handler(StarletteHTTPException, not_found_handler)
+app.add_exception_handler(StarletteHTTPException, http_exception_handler)
 
 app.include_router(api_router, prefix=settings.api_v1_prefix)
 
