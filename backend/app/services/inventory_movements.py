@@ -57,6 +57,44 @@ def _utc_naive(value: datetime) -> datetime:
     return value.astimezone(UTC).replace(tzinfo=None)
 
 
+def append_stock_movement(
+    session: Session,
+    *,
+    product: Product,
+    movement_type: MovementOperation,
+    quantity: int,
+    actor: User,
+    notes: str | None = None,
+    reference_type: str | None = None,
+    reference_id: int | None = None,
+) -> InventoryMovement:
+    if not product.is_active:
+        raise _product_inactive()
+
+    if movement_type == MovementOperation.OUT:
+        if quantity > product.quantity_on_hand:
+            raise _insufficient_stock()
+        new_quantity = product.quantity_on_hand - quantity
+    else:
+        new_quantity = product.quantity_on_hand + quantity
+        if new_quantity > 2_147_483_647:
+            raise _stock_limit_exceeded()
+    product.quantity_on_hand = new_quantity
+
+    movement = InventoryMovement(
+        product_id=product.id,
+        user_id=actor.id,
+        movement_type=movement_type.value,
+        quantity=quantity,
+        reference_type=reference_type,
+        reference_id=reference_id,
+        notes=notes,
+        created_at=datetime.now(UTC).replace(tzinfo=None),
+    )
+    session.add(movement)
+    return movement
+
+
 def record_movement(
     session: Session,
     request: MovementCreate,
@@ -70,28 +108,14 @@ def record_movement(
         )
         if product is None:
             raise _product_not_found()
-        if not product.is_active:
-            raise _product_inactive()
-
-        if request.movement_type == MovementOperation.OUT:
-            if request.quantity > product.quantity_on_hand:
-                raise _insufficient_stock()
-            new_quantity = product.quantity_on_hand - request.quantity
-        else:
-            new_quantity = product.quantity_on_hand + request.quantity
-            if new_quantity > 2_147_483_647:
-                raise _stock_limit_exceeded()
-        product.quantity_on_hand = new_quantity
-
-        movement = InventoryMovement(
-            product_id=product.id,
-            user_id=actor.id,
-            movement_type=request.movement_type.value,
+        movement = append_stock_movement(
+            session,
+            product=product,
+            movement_type=request.movement_type,
             quantity=request.quantity,
+            actor=actor,
             notes=request.notes,
-            created_at=datetime.now(UTC).replace(tzinfo=None),
         )
-        session.add(movement)
         session.flush()
         session.commit()
         return movement

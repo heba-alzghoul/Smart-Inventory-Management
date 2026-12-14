@@ -145,7 +145,8 @@ Every protected endpoint must enforce permissions on the server. Hiding a fronte
 | Deactivate products, categories, and suppliers                        |   Yes |               Yes |                                                                      No |
 | Receive, issue, and adjust stock                                      |   Yes |               Yes |                                                                     Yes |
 | Create and edit draft internal sales orders                           |   Yes |               Yes |                                                                     Yes |
-| Confirm or cancel internal sales orders                               |   Yes |               Yes | Define and document consistently; default to Manager/Admin confirmation |
+| Confirm draft internal sales orders                                   |   Yes |               Yes |                                                                      No |
+| Cancel draft internal sales orders                                    |   Yes |               Yes |                                                            Own drafts |
 | View seven-day forecasts and restock estimates                        |   Yes |               Yes |                                                                      No |
 | Manage user accounts and roles                                        |   Yes |                No |                                                                      No |
 | Change application-wide settings                                      |   Yes |                No |                                                                      No |
@@ -289,7 +290,7 @@ Rules:
 - A confirmation that cannot fulfill any line must fail as a whole. No partial deduction is allowed.
 - Repeated confirmation must not apply stock effects again.
 - Draft order cancellation has no stock effect. A confirmed order’s stock effect cannot be erased; use compensating movements under the correction rules.
-- Employees may create/edit drafts. Default confirmation and cancellation of orders to Admin and Inventory Manager; apply this consistently in routes, services, and documentation.
+- Employees may create, view, and edit their own draft orders and cancel their own drafts, but cannot confirm orders. Admins and Inventory Managers may view and manage all orders, confirm any draft, and cancel any draft. Apply this consistently in routes, services, tests, and documentation.
 - Keep customer identity, payment, shipping, and storefront concepts out of this internal order model.
 
 ## 11. Random Forest integration and dataset boundaries

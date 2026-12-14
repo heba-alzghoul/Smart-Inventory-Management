@@ -1,9 +1,9 @@
-# Smart Inventory Backend - Phase 2 Foundation
+# Smart Inventory Backend
 
 This directory contains the backend foundation, User and Product persistence
 models, authentication, role-based user account management, and the Product
-Management and Inventory Movement APIs. Sales orders and forecasting are not
-implemented.
+Management, Inventory Movement, and internal Sales Order APIs. Forecasting is
+not implemented.
 
 ## Python environment
 
@@ -79,6 +79,36 @@ The initial User role values are `ADMIN`, `INVENTORY_MANAGER`, and `EMPLOYEE`.
 Username and email uniqueness is enforced case-insensitively by database
 indexes. PostgreSQL connectivity and migration application require a real
 database URL and are not performed during application startup.
+
+## Internal sales orders
+
+The internal order API uses separate `internal_sales_orders` and
+`internal_sales_order_items` tables. The existing `sales_orders` and
+`sales_order_items` tables belong to the legacy external-integration/payment
+schema and are left unchanged.
+
+Authenticated employees can create, view, and edit their own draft orders and
+cancel their own drafts, but cannot confirm orders. Admins and Inventory
+Managers can access and manage any order, confirm any draft, and cancel any
+draft. Confirmation locks its product rows in ascending ID order, validates all
+stock, then updates stock, appends linked `OUT` movements, and records the
+order transition in one transaction. Confirmed orders cannot be edited or
+cancelled; cancellation applies only to drafts.
+
+Order lines preserve product name and SKU snapshots. Monetary snapshots and
+totals are omitted because no project currency is established. `total_quantity`
+is derived from the order lines.
+
+Endpoints:
+
+- `POST /api/v1/sales-orders` — create a draft with distinct active products.
+- `GET /api/v1/sales-orders` — list with pagination, status, and date filters.
+- `GET /api/v1/sales-orders/{order_id}` — retrieve an order and its lines.
+- `GET /api/v1/sales-orders/{order_id}/items` — retrieve order lines.
+- `PATCH /api/v1/sales-orders/{order_id}` — edit a draft's note or lines.
+- `POST /api/v1/sales-orders/{order_id}/confirm` — atomically fulfill a draft.
+- `POST /api/v1/sales-orders/{order_id}/cancel` — cancel a draft without
+  changing stock.
 
 JWT and CORS settings use the existing typed configuration. JWT signing reads
 `JWT_SECRET_KEY`, `JWT_ALGORITHM`, and `ACCESS_TOKEN_EXPIRE_MINUTES`.

@@ -115,7 +115,8 @@ Enforce these on every backend endpoint and relevant service operation (UI hidin
 | Manage supplier records | Yes | Yes | No |
 | Receive stock | Yes | Yes | Yes |
 | Issue stock and create internal sales orders | Yes | Yes | Yes |
-| Confirm/cancel own or permitted draft orders | Yes | Yes | Yes, subject to rules below |
+| Confirm any draft internal sales order | Yes | Yes | No |
+| Cancel draft internal sales orders | Any draft | Any draft | Own drafts only |
 | Perform stock adjustment with reason | Yes | Yes | No |
 | View sales summaries and movement reports | Yes | Yes | Limited to operational views; deny sensitive aggregate reports unless required by existing project |
 | View forecasts and stockout-risk estimates | Yes | Yes | No |
@@ -123,7 +124,7 @@ Enforce these on every backend endpoint and relevant service operation (UI hidin
 | Create/manage users and assign roles | Yes | No | No |
 | Change application-wide configuration | Yes | No | No |
 
-Employees may create and confirm internal sales orders as part of their operational role, but confirmation always revalidates stock and order state. Employees cannot edit product master data, adjust stock arbitrarily, or administer users.
+Employees may create, view, and edit their own draft internal sales orders and cancel their own drafts. Employees cannot confirm any order. Admins and Inventory Managers may view and manage all orders, confirm any draft, and cancel any draft. Confirmation always revalidates stock and order state. Employees cannot edit product master data, adjust stock arbitrarily, or administer users.
 
 ## 7. Database entities and relationships
 
