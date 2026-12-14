@@ -1,9 +1,14 @@
+from uuid import UUID, uuid4
+
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 import app.db.session as database_session
 from app.db.session import create_db_engine
 from app.db.base import Base
-from app.models import UserRole
+from app.models import Product, UserRole
 
 
 def test_user_model_metadata_has_required_columns_and_constraints() -> None:
@@ -42,6 +47,176 @@ def test_user_model_metadata_has_required_columns_and_constraints() -> None:
     assert users.c.is_active.server_default is not None
     assert users.c.created_at.server_default is not None
     assert users.c.updated_at.onupdate is not None
+
+
+def test_product_model_metadata_has_required_columns_and_constraints() -> None:
+    products = Base.metadata.tables["products"]
+
+    assert {
+        "id",
+        "name",
+        "sku",
+        "description",
+        "category",
+        "cost_price",
+        "selling_price",
+        "quantity_on_hand",
+        "minimum_stock_level",
+        "qr_token",
+        "is_active",
+        "created_at",
+        "updated_at",
+    } == set(products.columns.keys())
+    assert products.c.id.identity is not None
+    assert products.c.id.identity.always
+    assert products.c.name.type.length == 200
+    assert products.c.sku.type.length == 100
+    assert products.c.category.type.length == 100
+    assert products.c.description.nullable
+    assert products.c.cost_price.type.precision == 12
+    assert products.c.cost_price.type.scale == 2
+    assert products.c.selling_price.type.precision == 12
+    assert products.c.selling_price.type.scale == 2
+    assert products.c.created_at.type.timezone
+    assert products.c.updated_at.type.timezone
+    assert products.c.quantity_on_hand.default.arg == 0
+    assert products.c.minimum_stock_level.default.arg == 0
+    assert products.c.qr_token.default is not None
+    assert products.c.is_active.default.arg is True
+    assert products.c.created_at.server_default is not None
+    assert products.c.updated_at.onupdate is not None
+    assert {index.name for index in products.indexes} >= {
+        "uq_products_sku_ci",
+        "uq_products_qr_token",
+        "ix_products_category",
+    }
+    assert {
+        str(index.expressions[0].compile(compile_kwargs={"literal_binds": True}))
+        for index in products.indexes
+        if index.name == "uq_products_sku_ci"
+    } == {"lower(sku)"}
+    assert {
+        constraint.name for constraint in products.constraints
+    } >= {
+        "ck_products_cost_price_nonnegative",
+        "ck_products_selling_price_nonnegative",
+        "ck_products_quantity_on_hand_nonnegative",
+        "ck_products_minimum_stock_level_nonnegative",
+    }
+    assert Product.__table__ is products
+
+
+def test_product_defaults_and_qr_token_are_generated() -> None:
+    engine = create_engine("sqlite+pysqlite://")
+    try:
+        Base.metadata.create_all(engine)
+        with Session(engine) as session:
+            product = Product(
+                name="Widget",
+                sku="WIDGET-1",
+                category="General",
+                cost_price=10,
+                selling_price=15,
+            )
+            session.add(product)
+            session.commit()
+
+            assert product.quantity_on_hand == 0
+            assert product.minimum_stock_level == 0
+            assert product.is_active is True
+            assert str(UUID(product.qr_token)) == product.qr_token
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("cost_price", -1),
+        ("selling_price", -1),
+        ("quantity_on_hand", -1),
+        ("minimum_stock_level", -1),
+    ],
+)
+def test_product_rejects_negative_values(field: str, value: int) -> None:
+    engine = create_engine("sqlite+pysqlite://")
+    try:
+        Base.metadata.create_all(engine)
+        product = Product(
+            name="Widget",
+            sku="WIDGET-1",
+            category="General",
+            cost_price=10,
+            selling_price=15,
+        )
+        setattr(product, field, value)
+        with Session(engine) as session:
+            session.add(product)
+            with pytest.raises(IntegrityError):
+                session.commit()
+    finally:
+        engine.dispose()
+
+
+def test_product_sku_is_unique_case_insensitively() -> None:
+    engine = create_engine("sqlite+pysqlite://")
+    try:
+        Base.metadata.create_all(engine)
+        with Session(engine) as session:
+            session.add_all(
+                [
+                    Product(
+                        name="Widget",
+                        sku="WIDGET-1",
+                        category="General",
+                        cost_price=10,
+                        selling_price=15,
+                    ),
+                    Product(
+                        name="Duplicate Widget",
+                        sku="widget-1",
+                        category="General",
+                        cost_price=10,
+                        selling_price=15,
+                    ),
+                ]
+            )
+            with pytest.raises(IntegrityError):
+                session.commit()
+    finally:
+        engine.dispose()
+
+
+def test_product_qr_token_is_unique() -> None:
+    engine = create_engine("sqlite+pysqlite://")
+    try:
+        Base.metadata.create_all(engine)
+        qr_token = str(uuid4())
+        with Session(engine) as session:
+            session.add_all(
+                [
+                    Product(
+                        name="Widget",
+                        sku="WIDGET-1",
+                        category="General",
+                        cost_price=10,
+                        selling_price=15,
+                        qr_token=qr_token,
+                    ),
+                    Product(
+                        name="Other Widget",
+                        sku="WIDGET-2",
+                        category="General",
+                        cost_price=10,
+                        selling_price=15,
+                        qr_token=qr_token,
+                    ),
+                ]
+            )
+            with pytest.raises(IntegrityError):
+                session.commit()
+    finally:
+        engine.dispose()
 
 
 def test_engine_requires_configured_postgresql_url() -> None:

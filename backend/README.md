@@ -1,8 +1,8 @@
 # Smart Inventory Backend - Phase 2 Foundation
 
-This directory contains the backend foundation, User persistence model,
-authentication, and role-based user account management. Products, inventory
-operations, sales orders, and forecasting are not implemented.
+This directory contains the backend foundation, User and Product persistence
+models, authentication, and role-based user account management. Product APIs,
+inventory operations, sales orders, and forecasting are not implemented.
 
 ## Python environment
 

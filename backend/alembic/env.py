@@ -2,11 +2,12 @@ from alembic import context
 from sqlalchemy.schema import SchemaItem
 
 from app.core.config import get_settings
+from app.db.base import Base
 from app.db.session import create_db_engine
-from app.models import User
+from app.models import Product, User
 
 
-target_metadata = User.metadata
+target_metadata = Base.metadata
 
 
 def include_object(
@@ -24,7 +25,8 @@ def include_object(
 def run_migrations_offline() -> None:
     database_url = get_settings().database_url
     if not database_url.strip():
-        raise RuntimeError("DATABASE_URL is required to run Alembic migrations.")
+        raise RuntimeError(
+            "DATABASE_URL is required to run Alembic migrations.")
 
     context.configure(
         url=database_url,
