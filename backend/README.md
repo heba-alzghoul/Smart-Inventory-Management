@@ -2,7 +2,7 @@
 
 This directory contains the backend foundation, User and Product persistence
 models, authentication, role-based user account management, and the Product
-Management API. Inventory operations, sales orders, and forecasting are not
+Management and Inventory Movement APIs. Sales orders and forecasting are not
 implemented.
 
 ## Python environment
