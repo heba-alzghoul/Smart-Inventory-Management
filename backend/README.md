@@ -51,29 +51,67 @@ algorithm is HS256 and access tokens expire after 30 minutes.
 
 ## Database and migrations
 
-Use the existing `smart_inventory-db` PostgreSQL database and configure the
-local `.env` from the existing settings. Alembic reads those typed settings
-and compares the imported ORM metadata, including the User model.
-At this phase, autogeneration ignores existing database tables that are not
-represented by ORM models, so the legacy schema is not dropped.
+The Alembic chain is:
 
-The initial migration, `2c7e1ade1e19_migrate_legacy_users.py`, was generated
-against the existing legacy schema. It updates only the `users` table and
-refuses to proceed if that table contains accounts, because usernames and
-current role values cannot be inferred. It expects the legacy `users` table
-with `role_id` and `password_hash`; it is not a blank-database bootstrap.
-Apply it with:
+```text
+b48ce1a72d06 -> 2c7e1ade1e19 -> 33d76aa6bc70 -> c7bac881ec22
+```
+
+`b48ce1a72d06` is the baseline migration. It creates the original 13-table
+legacy schema and the two indexes required by the following migrations.
+`2c7e1ade1e19` transforms the legacy `users` table, including replacing
+`role_id` and `password_hash` with the current user fields.
+`33d76aa6bc70` transforms the legacy `products` table to the current product
+fields. `c7bac881ec22` adds the separate internal sales-order tables.
+
+Alembic reads `DATABASE_URL` from application settings and imports the ORM
+metadata. Autogeneration ignores existing database tables that are not
+represented by ORM models; it does not replace these explicit migrations.
+Do not use SQLAlchemy `create_all` or execute
+`database/schema/create_tables.sql` as a substitute for migrations.
+
+### Initialize a blank database
+
+Point `DATABASE_URL` at a dedicated, empty PostgreSQL database. From the
+`backend` directory, apply the full chain:
 
 ```powershell
 alembic upgrade head
 ```
 
-For later model changes, generate a new revision with
-`alembic revision --autogenerate -m "describe change"` command, review it, and
-then apply it with `alembic upgrade head`. Do not use SQLAlchemy `create_all`
-or execute the legacy `database/schema/create_tables.sql` as a substitute for
-Alembic migrations. If the target database already contains tables, inspect its
-schema and migration state before autogenerating or applying changes.
+The baseline creates the legacy schema first; the subsequent revisions migrate
+users and products and add the internal sales-order tables.
+
+### Upgrade an existing database
+
+Before upgrading an existing database, take an appropriate backup and inspect
+its schema and `alembic_version` state. If it is already tracked at a revision
+in the chain above, `alembic upgrade head` applies only the remaining
+migrations.
+
+Do not run `alembic upgrade head` directly against an existing, unversioned
+legacy schema: the baseline would try to create tables that already exist. The
+repository does not automatically detect or validate an unversioned schema.
+Only if you have verified that the schema exactly matches the baseline,
+including `idx_users_role_id` and `idx_products_category_id`, and that the
+`users` and `products` tables meet the later migrations' empty-table
+requirements, you can mark the baseline as applied and continue:
+
+```powershell
+alembic stamp b48ce1a72d06
+alembic upgrade head
+```
+
+`alembic stamp` records a revision; it does not create or validate the schema.
+The users and products migrations refuse to proceed when their respective
+tables contain records, because the required username, role, and product-field
+mappings cannot be inferred. Do not bypass these guards; define and review an
+explicit data migration before proceeding with populated tables.
+
+For later model changes, generate a revision with
+`alembic revision --autogenerate -m "describe change"`, review it, and apply it
+with `alembic upgrade head`. If a target has an unknown schema or migration
+state, stop and resolve it before running migrations.
 
 The initial User role values are `ADMIN`, `INVENTORY_MANAGER`, and `EMPLOYEE`.
 Username and email uniqueness is enforced case-insensitively by database
@@ -149,8 +187,15 @@ Open:
 - OpenAPI: `http://127.0.0.1:8000/docs`
 - OpenAPI JSON: `http://127.0.0.1:8000/openapi.json`
 
-## Foundation tests
+## Backend tests
 
 ```powershell
 pytest
 ```
+
+PostgreSQL integration tests must use the process environment variable
+`TEST_DATABASE_URL`, targeting exactly `smart_inventory_test_db`. The
+`postgres_test_engine` fixture validates both the configured URL and the
+connected database name. It does not fall back to `DATABASE_URL`, read the
+application `.env`, create the database, or run migrations. Existing unit tests
+continue to use in-memory SQLite and do not require this variable.
