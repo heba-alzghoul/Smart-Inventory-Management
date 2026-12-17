@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 import app.db.session as database_session
 from app.db.session import create_db_engine
 from app.db.base import Base
-from app.models import Product, UserRole
+from app.models import Category, Product, Supplier, UserRole
 
 
 def test_user_model_metadata_has_required_columns_and_constraints() -> None:
@@ -111,6 +111,100 @@ def test_product_model_metadata_has_required_columns_and_constraints() -> None:
     assert product_checks["chk_products_cost_price"] == "cost_price >= 0"
     assert product_checks["chk_products_selling_price"] == "selling_price >= 0"
     assert Product.__table__ is products
+
+
+def test_category_model_maps_existing_table_and_preserves_metadata() -> None:
+    categories = Base.metadata.tables["categories"]
+
+    assert {
+        "id",
+        "name",
+        "description",
+        "created_at",
+        "is_active",
+        "updated_at",
+    } == set(categories.columns.keys())
+    assert Category.__table__ is categories
+    assert categories.c.id.type.python_type is int
+    assert categories.c.id.identity is not None
+    assert categories.c.id.identity.always
+    assert categories.c.name.type.length == 100
+    assert not categories.c.name.nullable
+    assert categories.c.description.nullable
+    assert categories.c.created_at.type.timezone is False
+    assert categories.c.created_at.nullable
+    assert categories.c.created_at.server_default is not None
+    assert not categories.c.is_active.nullable
+    assert categories.c.is_active.server_default is not None
+    assert categories.c.is_active.default.arg is True
+    assert categories.c.updated_at.type.timezone is False
+    assert not categories.c.updated_at.nullable
+    assert categories.c.updated_at.server_default is not None
+    assert categories.c.updated_at.onupdate is not None
+    name_constraints = {
+        constraint.name: tuple(column.name for column in constraint.columns)
+        for constraint in categories.constraints
+        if constraint.__class__.__name__ == "UniqueConstraint"
+    }
+    assert name_constraints["categories_name_key"] == ("name",)
+
+
+def test_supplier_model_maps_existing_table_without_name_uniqueness() -> None:
+    suppliers = Base.metadata.tables["suppliers"]
+
+    assert {
+        "id",
+        "name",
+        "contact_person",
+        "email",
+        "phone",
+        "address",
+        "is_active",
+        "created_at",
+        "updated_at",
+    } == set(suppliers.columns.keys())
+    assert Supplier.__table__ is suppliers
+    assert suppliers.c.id.type.python_type is int
+    assert suppliers.c.id.identity is not None
+    assert suppliers.c.id.identity.always
+    assert suppliers.c.name.type.length == 150
+    assert not suppliers.c.name.nullable
+    assert suppliers.c.contact_person.type.length == 100
+    assert suppliers.c.contact_person.nullable
+    assert suppliers.c.email.type.length == 255
+    assert suppliers.c.email.nullable
+    assert suppliers.c.phone.type.length == 30
+    assert suppliers.c.phone.nullable
+    assert suppliers.c.address.nullable
+    assert suppliers.c.is_active.nullable
+    assert suppliers.c.is_active.server_default is not None
+    assert suppliers.c.created_at.type.timezone is False
+    assert suppliers.c.created_at.nullable
+    assert suppliers.c.created_at.server_default is not None
+    assert suppliers.c.updated_at.type.timezone is False
+    assert not suppliers.c.updated_at.nullable
+    assert suppliers.c.updated_at.server_default is not None
+    assert suppliers.c.updated_at.onupdate is not None
+    assert not any(
+        constraint.__class__.__name__ == "UniqueConstraint"
+        and "name" in {column.name for column in constraint.columns}
+        for constraint in suppliers.constraints
+    )
+    assert not any(
+        index.unique and "name" in {column.name for column in index.columns}
+        for index in suppliers.indexes
+    )
+
+
+def test_models_register_existing_category_and_supplier_tables_once() -> None:
+    assert Base.metadata.tables["categories"] is Category.__table__
+    assert Base.metadata.tables["suppliers"] is Supplier.__table__
+    assert sum(
+        table.name == "categories" for table in Base.metadata.sorted_tables
+    ) == 1
+    assert sum(
+        table.name == "suppliers" for table in Base.metadata.sorted_tables
+    ) == 1
 
 
 def test_inventory_movement_metadata_has_expected_indexes() -> None:
