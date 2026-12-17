@@ -3,17 +3,18 @@ from dataclasses import replace
 import pytest
 
 from app.db.incremental_migration import (
-    ColumnDefinition,
     CURRENT_REVISION,
+    TARGET_REVISION,
+    ColumnDefinition,
+    ForeignKeyDefinition,
     IndexDefinition,
     MigrationSafetyError,
-    TARGET_REVISION,
     validate_post_migration_state,
     validate_pre_migration_state,
 )
 
 
-EXPECTED_INDEXES = [
+MOVEMENT_INDEXES = [
     IndexDefinition(
         name="idx_inventory_movements_product_date",
         schema="public",
@@ -40,27 +41,95 @@ EXPECTED_INDEXES = [
     ),
 ]
 
-EXPECTED_COLUMNS = [
+PRE_INDEXES = [
+    *MOVEMENT_INDEXES,
+    IndexDefinition(
+        name="ix_products_category",
+        schema="public",
+        table_schema="public",
+        table="products",
+        columns=("category",),
+        unique=False,
+        valid=True,
+        ready=True,
+        column_count=1,
+        key_column_count=1,
+    ),
+]
+
+POST_INDEXES = [
+    *MOVEMENT_INDEXES,
+    IndexDefinition(
+        name="ix_products_category_id",
+        schema="public",
+        table_schema="public",
+        table="products",
+        columns=("category_id",),
+        unique=False,
+        valid=True,
+        ready=True,
+        column_count=1,
+        key_column_count=1,
+    ),
+    IndexDefinition(
+        name="ix_products_supplier_id",
+        schema="public",
+        table_schema="public",
+        table="products",
+        columns=("supplier_id",),
+        unique=False,
+        valid=True,
+        ready=True,
+        column_count=1,
+        key_column_count=1,
+    ),
+]
+
+PRE_COLUMNS = [
+    ColumnDefinition("categories", "is_active", "boolean", False, "true"),
     ColumnDefinition(
-        table="categories",
-        name="is_active",
-        data_type="boolean",
-        nullable=False,
-        default="true",
+        "categories",
+        "updated_at",
+        "timestamp without time zone",
+        False,
+        "CURRENT_TIMESTAMP",
     ),
     ColumnDefinition(
-        table="categories",
-        name="updated_at",
-        data_type="timestamp without time zone",
-        nullable=False,
-        default="CURRENT_TIMESTAMP",
+        "suppliers",
+        "updated_at",
+        "timestamp without time zone",
+        False,
+        "CURRENT_TIMESTAMP",
     ),
-    ColumnDefinition(
-        table="suppliers",
-        name="updated_at",
-        data_type="timestamp without time zone",
-        nullable=False,
-        default="CURRENT_TIMESTAMP",
+    ColumnDefinition("products", "category", "character varying", False, None),
+]
+
+POST_COLUMNS = [
+    *PRE_COLUMNS,
+    ColumnDefinition("products", "category_id", "bigint", False, None),
+    ColumnDefinition("products", "supplier_id", "bigint", True, None),
+]
+
+POST_FOREIGN_KEYS = [
+    ForeignKeyDefinition(
+        "fk_products_category",
+        "public",
+        "products",
+        "category_id",
+        "public",
+        "categories",
+        "id",
+        "RESTRICT",
+    ),
+    ForeignKeyDefinition(
+        "fk_products_supplier",
+        "public",
+        "products",
+        "supplier_id",
+        "public",
+        "suppliers",
+        "id",
+        "RESTRICT",
     ),
 ]
 
@@ -82,9 +151,9 @@ def test_pre_migration_validation_accepts_expected_state() -> None:
         "public",
         ["public"],
         [CURRENT_REVISION],
-        ["categories", "suppliers", "inventory_movements"],
-        [],
-        EXPECTED_INDEXES,
+        ["categories", "suppliers", "products", "inventory_movements"],
+        PRE_COLUMNS,
+        PRE_INDEXES,
     )
 
 
@@ -104,36 +173,45 @@ def test_pre_migration_validation_accepts_expected_state() -> None:
             "public",
             ["public"],
             [CURRENT_REVISION],
-            ["categories", "suppliers", "inventory_movements"],
-            [],
-            EXPECTED_INDEXES,
+            ["categories", "suppliers", "products", "inventory_movements"],
+            PRE_COLUMNS,
+            PRE_INDEXES,
         ),
         (
             "smart_inventory_test_db",
             "private",
             ["private"],
             [CURRENT_REVISION],
-            ["categories", "suppliers", "inventory_movements"],
-            [],
-            EXPECTED_INDEXES,
+            ["categories", "suppliers", "products", "inventory_movements"],
+            PRE_COLUMNS,
+            PRE_INDEXES,
         ),
         (
             "smart_inventory_test_db",
             "public",
             ["public", "private"],
             [CURRENT_REVISION],
-            ["categories", "suppliers", "inventory_movements"],
-            [],
-            EXPECTED_INDEXES,
+            ["categories", "suppliers", "products", "inventory_movements"],
+            PRE_COLUMNS,
+            PRE_INDEXES,
         ),
         (
             "smart_inventory_test_db",
             "public",
             ["public"],
             ["another_revision"],
-            ["categories", "suppliers", "inventory_movements"],
-            [],
-            EXPECTED_INDEXES,
+            ["categories", "suppliers", "products", "inventory_movements"],
+            PRE_COLUMNS,
+            PRE_INDEXES,
+        ),
+        (
+            "smart_inventory_test_db",
+            "public",
+            ["public"],
+            [CURRENT_REVISION],
+            ["categories", "suppliers", "products", "inventory_movements"],
+            [*PRE_COLUMNS, ColumnDefinition("products", "category_id", "bigint", True, None)],
+            PRE_INDEXES,
         ),
         (
             "smart_inventory_test_db",
@@ -141,26 +219,17 @@ def test_pre_migration_validation_accepts_expected_state() -> None:
             ["public"],
             [CURRENT_REVISION],
             ["categories", "suppliers", "inventory_movements"],
-            [("categories", "is_active")],
-            EXPECTED_INDEXES,
+            PRE_COLUMNS,
+            PRE_INDEXES,
         ),
         (
             "smart_inventory_test_db",
             "public",
             ["public"],
             [CURRENT_REVISION],
-            ["categories", "inventory_movements"],
-            [],
-            EXPECTED_INDEXES,
-        ),
-        (
-            "smart_inventory_test_db",
-            "public",
-            ["public"],
-            [CURRENT_REVISION],
-            ["categories", "suppliers", "inventory_movements"],
-            [],
-            EXPECTED_INDEXES[:1],
+            ["categories", "suppliers", "products", "inventory_movements"],
+            PRE_COLUMNS,
+            PRE_INDEXES[:2],
         ),
     ],
 )
@@ -170,7 +239,7 @@ def test_pre_migration_validation_rejects_unsafe_state(
     effective_schemas: list[str],
     revisions: list[str],
     tables: list[str],
-    columns: list[tuple[str, str]],
+    columns: list[ColumnDefinition],
     indexes: list[IndexDefinition],
 ) -> None:
     with pytest.raises(MigrationSafetyError):
@@ -185,32 +254,35 @@ def test_pre_migration_validation_rejects_unsafe_state(
         )
 
 
-def test_post_migration_validation_accepts_expected_columns_and_indexes() -> None:
+def test_post_migration_validation_accepts_expected_columns_indexes_and_fks() -> None:
     validate_post_migration_state(
         "smart_inventory_test_db",
         "public",
         ["public"],
         [TARGET_REVISION],
-        EXPECTED_COLUMNS,
-        EXPECTED_INDEXES,
+        POST_COLUMNS,
+        POST_INDEXES,
+        POST_FOREIGN_KEYS,
     )
 
 
 @pytest.mark.parametrize(
     "columns",
     [
-        EXPECTED_COLUMNS[:2],
+        POST_COLUMNS[:-1],
         [
-            replace(EXPECTED_COLUMNS[0], data_type="text"),
-            *EXPECTED_COLUMNS[1:],
+            replace(POST_COLUMNS[-2], data_type="text"),
+            *POST_COLUMNS[:-2],
+            POST_COLUMNS[-1],
         ],
         [
-            replace(EXPECTED_COLUMNS[0], nullable=True),
-            *EXPECTED_COLUMNS[1:],
+            *POST_COLUMNS[:-2],
+            replace(POST_COLUMNS[-2], nullable=True),
+            POST_COLUMNS[-1],
         ],
         [
-            replace(EXPECTED_COLUMNS[0], default=None),
-            *EXPECTED_COLUMNS[1:],
+            *POST_COLUMNS[:-2],
+            replace(POST_COLUMNS[-1], nullable=False),
         ],
     ],
 )
@@ -224,25 +296,29 @@ def test_post_migration_validation_rejects_incorrect_columns(
             ["public"],
             [TARGET_REVISION],
             columns,
-            EXPECTED_INDEXES,
+            POST_INDEXES,
+            POST_FOREIGN_KEYS,
         )
 
 
 @pytest.mark.parametrize(
     "indexes",
     [
-        EXPECTED_INDEXES[:1],
+        POST_INDEXES[:2],
         [
-            EXPECTED_INDEXES[0],
-            replace(
-                EXPECTED_INDEXES[1],
-                columns=("created_at", "product_id"),
-            ),
+            *POST_INDEXES[:2],
+            replace(POST_INDEXES[2], columns=("supplier_id",)),
+            POST_INDEXES[3],
         ],
-        [EXPECTED_INDEXES[0], replace(EXPECTED_INDEXES[1], unique=True)],
         [
-            EXPECTED_INDEXES[0],
-            replace(EXPECTED_INDEXES[1], table_schema="other_schema"),
+            *POST_INDEXES[:2],
+            replace(POST_INDEXES[2], unique=True),
+            POST_INDEXES[3],
+        ],
+        [
+            *POST_INDEXES[:2],
+            replace(POST_INDEXES[2], table_schema="other_schema"),
+            POST_INDEXES[3],
         ],
     ],
 )
@@ -255,6 +331,36 @@ def test_post_migration_validation_rejects_incorrect_indexes(
             "public",
             ["public"],
             [TARGET_REVISION],
-            EXPECTED_COLUMNS,
+            POST_COLUMNS,
             indexes,
+            POST_FOREIGN_KEYS,
+        )
+
+
+@pytest.mark.parametrize(
+    "foreign_keys",
+    [
+        POST_FOREIGN_KEYS[:1],
+        [
+            POST_FOREIGN_KEYS[0],
+            replace(POST_FOREIGN_KEYS[1], on_delete="NO ACTION"),
+        ],
+        [
+            POST_FOREIGN_KEYS[0],
+            replace(POST_FOREIGN_KEYS[1], referred_table="categories"),
+        ],
+    ],
+)
+def test_post_migration_validation_rejects_incorrect_foreign_keys(
+    foreign_keys: list[ForeignKeyDefinition],
+) -> None:
+    with pytest.raises(MigrationSafetyError):
+        validate_post_migration_state(
+            "smart_inventory_test_db",
+            "public",
+            ["public"],
+            [TARGET_REVISION],
+            POST_COLUMNS,
+            POST_INDEXES,
+            foreign_keys,
         )

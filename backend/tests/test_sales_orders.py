@@ -16,6 +16,7 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 from app.models import (
+    Category,
     InventoryMovement,
     Product,
     SalesOrder,
@@ -50,6 +51,8 @@ def api(
         autoflush=False,
         expire_on_commit=False,
     )
+    with test_sessions.begin() as session:
+        session.add(Category(name="General"))
 
     def override_get_db() -> Iterator[Session]:
         with test_sessions() as session:
@@ -97,7 +100,8 @@ def insert_product(
         product = Product(
             name=f"Product {sku}",
             sku=sku,
-            category="General",
+            category_id=1,
+            legacy_category="General",
             cost_price=Decimal("2.00"),
             selling_price=Decimal("3.00"),
             quantity_on_hand=quantity_on_hand,

@@ -55,7 +55,7 @@ The Alembic chain is:
 
 ```text
 b48ce1a72d06 -> 2c7e1ade1e19 -> 33d76aa6bc70 -> c7bac881ec22
-  -> 9d5a41c7b2e8 -> 6b83d4a19e27
+  -> 9d5a41c7b2e8 -> 6b83d4a19e27 -> a47c91de503b
 ```
 
 `b48ce1a72d06` is the baseline migration. It creates the original 13-table
@@ -66,7 +66,8 @@ legacy schema and the two indexes required by the following migrations.
 fields. `c7bac881ec22` adds the separate internal sales-order tables.
 `9d5a41c7b2e8` adds inventory-movement indexes.
 `6b83d4a19e27` adds managed fields to the existing categories and suppliers
-tables. It is the current Alembic head.
+tables. `a47c91de503b` backfills product category relationships, adds the
+optional supplier relationship, and is the current Alembic head.
 
 Alembic reads `DATABASE_URL` from application settings and imports the ORM
 metadata. Autogeneration ignores existing database tables that are not
@@ -89,9 +90,9 @@ users and products and add the internal sales-order tables.
 ### Upgrade an existing database
 
 Before upgrading an existing database, take an appropriate backup and inspect
-its schema and `alembic_version` state. If it is already tracked at a revision in the chain above,
-`alembic upgrade head` applies only the remaining migrations through
-`6b83d4a19e27`.
+its schema and `alembic_version` state. If it is already tracked at a revision
+in the chain above, `alembic upgrade head` applies only the remaining
+migrations through `a47c91de503b`.
 
 Do not run `alembic upgrade head` directly against an existing, unversioned
 legacy schema: the baseline would try to create tables that already exist. The
@@ -115,14 +116,14 @@ explicit data migration before proceeding with populated tables.
 ### Migrate the PostgreSQL test database
 
 For the existing `smart_inventory_test_db` database at revision
-`9d5a41c7b2e8`, use the repository-root
+`6b83d4a19e27`, use the repository-root
 [`run_incremental_test_migration.ps1`](../run_incremental_test_migration.ps1).
 It prompts for credentials, verifies the database, schema, parent revision,
-managed-column state, and existing inventory-movement indexes, then upgrades
-and verifies revision `6b83d4a19e27`. The PostgreSQL test fixture also requires
-this revision. Do not use the root `run_test_migrations.ps1` for this existing
-database; that runner is only for a dedicated empty schema and applies the full
-migration chain.
+product/category/supplier column state, and existing index definitions, then
+upgrades and verifies revision `a47c91de503b`. The PostgreSQL test fixture also
+requires this revision. Do not use the root `run_test_migrations.ps1` for this
+existing database; that runner is only for a dedicated empty schema and applies
+the full migration chain.
 
 For later model changes, generate a revision with
 `alembic revision --autogenerate -m "describe change"`, review it, and apply it
@@ -133,6 +134,37 @@ The initial User role values are `ADMIN`, `INVENTORY_MANAGER`, and `EMPLOYEE`.
 Username and email uniqueness is enforced case-insensitively by database
 indexes. PostgreSQL connectivity and migration application require a real
 database URL and are not performed during application startup.
+
+## Categories, suppliers, and products
+
+Categories and suppliers are managed reference data. Any authenticated role
+can list and retrieve them; Admins and Inventory Managers can create, update,
+and deactivate them. Category names are unique with case-sensitive matching.
+Supplier names may repeat.
+
+- `/api/v1/categories` and `/api/v1/suppliers` support paginated `GET` and
+  manager-only `POST`.
+- `GET /api/v1/categories/{id}` and `GET /api/v1/suppliers/{id}` retrieve
+  records, including deactivated reference data.
+- Manager-only `PATCH /{id}` updates fields, and `DELETE /{id}` deactivates
+  without physically deleting history.
+- Categories with active products cannot be deactivated. Suppliers may be
+  deactivated while products reference them; foreign keys restrict physical
+  deletion.
+- Product create/update uses `category_id` and optional `supplier_id`.
+  Responses include `category_id`, `category_name`, `supplier_id`, and
+  `supplier_name`. Referenced records must exist and be active when assigned.
+- Product listing filters by `category_id`. The legacy `products.category`
+  database column remains for downgrade safety and is not part of the API.
+
+Migration `a47c91de503b` maps exact existing category text values to existing
+or newly-created category records. Null, empty, and whitespace-only values map
+to `Uncategorized`; exact duplicate values are inserted once, and distinct
+case-sensitive names remain distinct. The migration does not assign existing
+products to suppliers. Downgrade removes only the product relationship columns,
+foreign keys, and indexes; it retains category records and the legacy product
+text column to avoid discarding data. Downgrade is refused if products have
+supplier assignments, because those new relationships have no legacy column.
 
 ## Internal sales orders
 

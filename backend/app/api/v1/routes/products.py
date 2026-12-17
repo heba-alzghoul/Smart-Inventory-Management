@@ -53,7 +53,7 @@ def list_products_endpoint(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=100),
     search: str | None = Query(default=None, max_length=200),
-    category: str | None = Query(default=None, max_length=100),
+    category_id: int | None = Query(default=None, ge=1),
     session: Session = Depends(get_db),
 ) -> ProductPage:
     products, total = list_products(
@@ -61,7 +61,7 @@ def list_products_endpoint(
         page=page,
         page_size=page_size,
         search=search,
-        category=category,
+        category_id=category_id,
     )
     return ProductPage(
         items=products,

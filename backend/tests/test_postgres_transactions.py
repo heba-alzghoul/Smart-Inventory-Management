@@ -11,7 +11,14 @@ from sqlalchemy import delete, event, func, or_, select, text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Mapper, Session, sessionmaker
 
-from app.models import InventoryMovement, Product, SalesOrder, User, UserRole
+from app.models import (
+    Category,
+    InventoryMovement,
+    Product,
+    SalesOrder,
+    User,
+    UserRole,
+)
 from app.models.sales_order import SalesOrderItem, SalesOrderStatus
 from app.schemas.inventory_movements import MovementCreate, MovementOperation
 from app.services.inventory_movements import record_movement
@@ -34,6 +41,7 @@ class PostgreSQLTestData:
         self.user_ids: set[int] = set()
         self.product_ids: set[int] = set()
         self.order_ids: set[int] = set()
+        self.category_ids: set[int] = set()
 
     def create_user(self) -> User:
         suffix = uuid4().hex
@@ -52,17 +60,22 @@ class PostgreSQLTestData:
 
     def create_product(self, *, quantity: int) -> Product:
         suffix = uuid4().hex
-        product = Product(
-            name=f"PostgreSQL transaction test {suffix}",
-            sku=f"PG-{suffix}",
-            category="Integration test",
-            cost_price=Decimal("1.00"),
-            selling_price=Decimal("2.00"),
-            quantity_on_hand=quantity,
-        )
         with self.sessions.begin() as session:
+            category = Category(name=f"PostgreSQL test category {suffix}")
+            session.add(category)
+            session.flush()
+            product = Product(
+                name=f"PostgreSQL transaction test {suffix}",
+                sku=f"PG-{suffix}",
+                legacy_category=category.name,
+                category_id=category.id,
+                cost_price=Decimal("1.00"),
+                selling_price=Decimal("2.00"),
+                quantity_on_hand=quantity,
+            )
             session.add(product)
             session.flush()
+            self.category_ids.add(category.id)
             self.product_ids.add(product.id)
         return product
 
@@ -125,6 +138,10 @@ class PostgreSQLTestData:
             if self.product_ids:
                 session.execute(
                     delete(Product).where(Product.id.in_(self.product_ids))
+                )
+            if self.category_ids:
+                session.execute(
+                    delete(Category).where(Category.id.in_(self.category_ids))
                 )
             if self.user_ids:
                 session.execute(delete(User).where(User.id.in_(self.user_ids)))

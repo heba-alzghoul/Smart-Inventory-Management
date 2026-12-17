@@ -58,6 +58,8 @@ def test_product_model_metadata_has_required_columns_and_constraints() -> None:
         "sku",
         "description",
         "category",
+        "category_id",
+        "supplier_id",
         "cost_price",
         "selling_price",
         "quantity_on_hand",
@@ -72,6 +74,9 @@ def test_product_model_metadata_has_required_columns_and_constraints() -> None:
     assert products.c.name.type.length == 200
     assert products.c.sku.type.length == 100
     assert products.c.category.type.length == 100
+    assert not products.c.category.nullable
+    assert not products.c.category_id.nullable
+    assert products.c.supplier_id.nullable
     assert products.c.description.nullable
     assert products.c.cost_price.type.precision == 12
     assert products.c.cost_price.type.scale == 2
@@ -88,7 +93,18 @@ def test_product_model_metadata_has_required_columns_and_constraints() -> None:
     assert {index.name for index in products.indexes} >= {
         "uq_products_sku_ci",
         "uq_products_qr_token",
-        "ix_products_category",
+        "ix_products_category_id",
+        "ix_products_supplier_id",
+    }
+    assert {
+        constraint.name: (
+            constraint.elements[0].target_fullname,
+            constraint.ondelete,
+        )
+        for constraint in products.foreign_key_constraints
+    } == {
+        "fk_products_category": ("categories.id", "RESTRICT"),
+        "fk_products_supplier": ("suppliers.id", "RESTRICT"),
     }
     assert {
         str(index.expressions[0].compile(compile_kwargs={"literal_binds": True}))
@@ -106,11 +122,19 @@ def test_product_model_metadata_has_required_columns_and_constraints() -> None:
     product_checks = {
         constraint.name: str(constraint.sqltext)
         for constraint in products.constraints
-        if constraint.name
+        if constraint.name and constraint.__class__.__name__ == "CheckConstraint"
     }
     assert product_checks["chk_products_cost_price"] == "cost_price >= 0"
     assert product_checks["chk_products_selling_price"] == "selling_price >= 0"
     assert Product.__table__ is products
+    assert Product.__mapper__.attrs["category"].mapper.class_ is Category
+    assert Product.__mapper__.attrs["supplier"].mapper.class_ is Supplier
+    assert Category.__mapper__.attrs["products"].mapper.class_ is Product
+    assert Supplier.__mapper__.attrs["products"].mapper.class_ is Product
+    assert not Product.category.property.cascade.delete
+    assert not Product.supplier.property.cascade.delete
+    assert not Category.products.property.cascade.delete
+    assert not Supplier.products.property.cascade.delete
 
 
 def test_category_model_maps_existing_table_and_preserves_metadata() -> None:
@@ -226,10 +250,14 @@ def test_product_defaults_and_qr_token_are_generated() -> None:
     try:
         Base.metadata.create_all(engine)
         with Session(engine) as session:
+            category = Category(name="General")
+            session.add(category)
+            session.flush()
             product = Product(
                 name="Widget",
                 sku="WIDGET-1",
-                category="General",
+                legacy_category="General",
+                category_id=category.id,
                 cost_price=10,
                 selling_price=15,
             )
@@ -257,15 +285,19 @@ def test_product_rejects_negative_values(field: str, value: int) -> None:
     engine = create_engine("sqlite+pysqlite://")
     try:
         Base.metadata.create_all(engine)
-        product = Product(
-            name="Widget",
-            sku="WIDGET-1",
-            category="General",
-            cost_price=10,
-            selling_price=15,
-        )
-        setattr(product, field, value)
         with Session(engine) as session:
+            category = Category(name="General")
+            session.add(category)
+            session.flush()
+            product = Product(
+                name="Widget",
+                sku="WIDGET-1",
+                legacy_category="General",
+                category_id=category.id,
+                cost_price=10,
+                selling_price=15,
+            )
+            setattr(product, field, value)
             session.add(product)
             with pytest.raises(IntegrityError):
                 session.commit()
@@ -278,19 +310,24 @@ def test_product_sku_is_unique_case_insensitively() -> None:
     try:
         Base.metadata.create_all(engine)
         with Session(engine) as session:
+            category = Category(name="General")
+            session.add(category)
+            session.flush()
             session.add_all(
                 [
                     Product(
                         name="Widget",
                         sku="WIDGET-1",
-                        category="General",
+                        legacy_category="General",
+                        category_id=category.id,
                         cost_price=10,
                         selling_price=15,
                     ),
                     Product(
                         name="Duplicate Widget",
                         sku="widget-1",
-                        category="General",
+                        legacy_category="General",
+                        category_id=category.id,
                         cost_price=10,
                         selling_price=15,
                     ),
@@ -308,12 +345,16 @@ def test_product_qr_token_is_unique() -> None:
         Base.metadata.create_all(engine)
         qr_token = str(uuid4())
         with Session(engine) as session:
+            category = Category(name="General")
+            session.add(category)
+            session.flush()
             session.add_all(
                 [
                     Product(
                         name="Widget",
                         sku="WIDGET-1",
-                        category="General",
+                        legacy_category="General",
+                        category_id=category.id,
                         cost_price=10,
                         selling_price=15,
                         qr_token=qr_token,
@@ -321,7 +362,8 @@ def test_product_qr_token_is_unique() -> None:
                     Product(
                         name="Other Widget",
                         sku="WIDGET-2",
-                        category="General",
+                        legacy_category="General",
+                        category_id=category.id,
                         cost_price=10,
                         selling_price=15,
                         qr_token=qr_token,

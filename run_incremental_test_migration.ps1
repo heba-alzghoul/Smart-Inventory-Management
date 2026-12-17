@@ -181,6 +181,7 @@ from sqlalchemy.engine import make_url
 
 from app.db.incremental_migration import (
     ColumnDefinition,
+    ForeignKeyDefinition,
     IndexDefinition,
     MigrationSafetyError,
     TEST_DATABASE,
@@ -193,6 +194,9 @@ from app.db.incremental_migration import (
 INDEX_NAMES = (
     "idx_inventory_movements_product_date",
     "idx_inventory_movements_user_id",
+    "ix_products_category",
+    "ix_products_category_id",
+    "ix_products_supplier_id",
 )
 
 def read_indexes(connection):
@@ -225,7 +229,13 @@ def read_indexes(connection):
               ON attribute.attrelid = table_relation.oid
              AND attribute.attnum = index_key.attnum
             WHERE index_relation.relkind IN ('i', 'I')
-              AND index_relation.relname IN (:product_index, :user_index)
+              AND index_relation.relname IN (
+                    :product_index,
+                    :user_index,
+                    :legacy_category_index,
+                    :category_id_index,
+                    :supplier_id_index
+              )
             GROUP BY
                 index_namespace.nspname,
                 table_namespace.nspname,
@@ -240,6 +250,9 @@ def read_indexes(connection):
         {
             "product_index": INDEX_NAMES[0],
             "user_index": INDEX_NAMES[1],
+            "legacy_category_index": INDEX_NAMES[2],
+            "category_id_index": INDEX_NAMES[3],
+            "supplier_id_index": INDEX_NAMES[4],
         },
     ).mappings().all()
     return [
@@ -259,7 +272,7 @@ def read_indexes(connection):
     ]
 
 
-def read_managed_columns(connection):
+def read_migration_columns(connection):
     rows = connection.execute(
         text("""
             SELECT table_name, column_name, data_type, is_nullable, column_default
@@ -268,6 +281,9 @@ def read_managed_columns(connection):
               AND (
                     (table_name = 'categories' AND column_name IN ('is_active', 'updated_at'))
                  OR (table_name = 'suppliers' AND column_name = 'updated_at')
+                 OR (table_name = 'products' AND column_name IN (
+                        'category', 'category_id', 'supplier_id'
+                    ))
               )
         """)
     ).mappings().all()
@@ -278,6 +294,49 @@ def read_managed_columns(connection):
             data_type=row["data_type"],
             nullable=row["is_nullable"] == "YES",
             default=row["column_default"],
+        )
+        for row in rows
+    ]
+
+
+def read_product_foreign_keys(connection):
+    rows = connection.execute(
+        text("""
+            SELECT
+                reference.constraint_name,
+                reference.constraint_schema,
+                key_column.table_name,
+                key_column.column_name,
+                referenced_column.table_schema AS referred_schema,
+                referenced_column.table_name AS referred_table,
+                referenced_column.column_name AS referred_column,
+                reference.delete_rule
+            FROM information_schema.referential_constraints AS reference
+            JOIN information_schema.key_column_usage AS key_column
+              ON key_column.constraint_catalog = reference.constraint_catalog
+             AND key_column.constraint_schema = reference.constraint_schema
+             AND key_column.constraint_name = reference.constraint_name
+            JOIN information_schema.constraint_column_usage AS referenced_column
+              ON referenced_column.constraint_catalog = reference.constraint_catalog
+             AND referenced_column.constraint_schema = reference.constraint_schema
+             AND referenced_column.constraint_name = reference.constraint_name
+            WHERE reference.constraint_schema = 'public'
+              AND reference.constraint_name IN (
+                    'fk_products_category',
+                    'fk_products_supplier'
+              )
+        """)
+    ).mappings().all()
+    return [
+        ForeignKeyDefinition(
+            name=row["constraint_name"],
+            table_schema=row["constraint_schema"],
+            table=row["table_name"],
+            column=row["column_name"],
+            referred_schema=row["referred_schema"],
+            referred_table=row["referred_table"],
+            referred_column=row["referred_column"],
+            on_delete=row["delete_rule"],
         )
         for row in rows
     ]
@@ -336,10 +395,7 @@ def main() -> None:
                     effective_schemas,
                     revisions,
                     existing_tables,
-                    [
-                        (column.table, column.name)
-                        for column in read_managed_columns(connection)
-                    ],
+                    read_migration_columns(connection),
                     read_indexes(connection),
                 )
                 print("Pre-migration validation passed.")
@@ -353,8 +409,9 @@ def main() -> None:
                 active_schema,
                 effective_schemas,
                 revisions,
-                read_managed_columns(connection),
+                read_migration_columns(connection),
                 read_indexes(connection),
+                read_product_foreign_keys(connection),
             )
             print("Post-migration validation passed.")
     finally:

@@ -8,6 +8,7 @@ from alembic.script import ScriptDirectory
 
 INDEXES_REVISION = "9d5a41c7b2e8"
 MANAGED_FIELDS_REVISION = "6b83d4a19e27"
+PRODUCT_LINKS_REVISION = "a47c91de503b"
 
 
 def load_migration(revision: str = INDEXES_REVISION):
@@ -36,10 +37,12 @@ def render_migration_operation(
 def test_inventory_movement_indexes_migration_precedes_managed_fields() -> None:
     scripts, indexes_migration = load_migration()
     _, managed_fields_migration = load_migration(MANAGED_FIELDS_REVISION)
+    _, product_links_migration = load_migration(PRODUCT_LINKS_REVISION)
 
     assert indexes_migration.down_revision == "c7bac881ec22"
     assert managed_fields_migration.down_revision == INDEXES_REVISION
-    assert scripts.get_heads() == [MANAGED_FIELDS_REVISION]
+    assert product_links_migration.down_revision == MANAGED_FIELDS_REVISION
+    assert scripts.get_heads() == [PRODUCT_LINKS_REVISION]
 
 
 def test_inventory_movement_indexes_migration_upgrade_and_downgrade_sql() -> None:
@@ -92,3 +95,54 @@ def test_managed_fields_migration_downgrade_drops_only_added_columns() -> None:
     assert "ALTER TABLE categories DROP COLUMN is_active;" in downgrade_sql
     assert "ALTER TABLE products" not in downgrade_sql
     assert "DROP TABLE" not in downgrade_sql
+
+
+def test_product_master_data_migration_backfills_links_without_losing_legacy_data() -> None:
+    upgrade_sql = render_migration_operation(
+        "upgrade",
+        PRODUCT_LINKS_REVISION,
+    )
+
+    assert "ALTER TABLE products ADD COLUMN category_id BIGINT;" in upgrade_sql
+    assert "ALTER TABLE products ADD COLUMN supplier_id BIGINT;" in upgrade_sql
+    assert "SELECT DISTINCT" in upgrade_sql
+    assert "ON CONFLICT ON CONSTRAINT categories_name_key DO NOTHING" in upgrade_sql
+    assert "category ~ '^[[:space:]]*$'" in upgrade_sql
+    assert "THEN 'Uncategorized'" in upgrade_sql
+    assert "SET category_id = categories.id" in upgrade_sql
+    assert "products.category" in upgrade_sql
+    assert "lower(" not in upgrade_sql
+    assert "DELETE FROM products" not in upgrade_sql
+    assert "DROP TABLE products" not in upgrade_sql
+    assert "SET supplier_id" not in upgrade_sql
+    assert "ALTER TABLE products ALTER COLUMN category_id SET NOT NULL;" in upgrade_sql
+    assert (
+        "FOREIGN KEY(category_id) REFERENCES categories (id) ON DELETE RESTRICT"
+        in upgrade_sql
+    )
+    assert (
+        "FOREIGN KEY(supplier_id) REFERENCES suppliers (id) ON DELETE RESTRICT"
+        in upgrade_sql
+    )
+    assert "CREATE INDEX ix_products_category_id ON products (category_id);" in upgrade_sql
+    assert "CREATE INDEX ix_products_supplier_id ON products (supplier_id);" in upgrade_sql
+    assert "DROP COLUMN category" not in upgrade_sql
+
+
+def test_product_master_data_migration_downgrade_preserves_legacy_columns_and_rows() -> None:
+    downgrade_sql = render_migration_operation(
+        "downgrade",
+        PRODUCT_LINKS_REVISION,
+    )
+
+    assert "WHERE supplier_id IS NOT NULL" in downgrade_sql
+    assert "Cannot downgrade while products have supplier assignments." in downgrade_sql
+    assert "DROP INDEX ix_products_supplier_id;" in downgrade_sql
+    assert "DROP INDEX ix_products_category_id;" in downgrade_sql
+    assert "DROP CONSTRAINT fk_products_supplier;" in downgrade_sql
+    assert "DROP CONSTRAINT fk_products_category;" in downgrade_sql
+    assert "CREATE INDEX ix_products_category ON products (category);" in downgrade_sql
+    assert "ALTER TABLE products DROP COLUMN supplier_id;" in downgrade_sql
+    assert "ALTER TABLE products DROP COLUMN category_id;" in downgrade_sql
+    assert "DROP COLUMN category;" not in downgrade_sql
+    assert "DROP TABLE categories" not in downgrade_sql

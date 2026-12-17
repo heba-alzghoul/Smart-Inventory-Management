@@ -358,7 +358,7 @@ try:
                 for column in inspector.get_columns("users", schema="public")
             }
             products_columns = {
-                column["name"]
+                column["name"]: column
                 for column in inspector.get_columns("products", schema="public")
             }
             categories_columns = {
@@ -374,11 +374,19 @@ try:
                 raise RuntimeError("users migration verification failed")
             if not {
                 "category",
+                "category_id",
+                "supplier_id",
                 "quantity_on_hand",
                 "minimum_stock_level",
                 "qr_token",
             }.issubset(products_columns):
                 raise RuntimeError("products migration verification failed")
+            if (
+                products_columns["category"]["nullable"]
+                or products_columns["category_id"]["nullable"]
+                or not products_columns["supplier_id"]["nullable"]
+            ):
+                raise RuntimeError("product relationship column verification failed")
             if not {"is_active", "updated_at"}.issubset(categories_columns):
                 raise RuntimeError(
                     "categories managed-fields migration verification failed"
@@ -408,6 +416,57 @@ try:
                 ):
                     raise RuntimeError(
                         table_name + ".updated_at definition verification failed"
+                    )
+
+            category_unique_constraints = {
+                constraint["name"]: constraint["column_names"]
+                for constraint in inspector.get_unique_constraints(
+                    "categories",
+                    schema="public",
+                )
+            }
+            if category_unique_constraints.get("categories_name_key") != ["name"]:
+                raise RuntimeError("category uniqueness verification failed")
+
+            product_indexes = {
+                index["name"]: index
+                for index in inspector.get_indexes("products", schema="public")
+            }
+            for index_name, column_name in (
+                ("ix_products_category_id", "category_id"),
+                ("ix_products_supplier_id", "supplier_id"),
+            ):
+                index = product_indexes.get(index_name)
+                if (
+                    index is None
+                    or index["column_names"] != [column_name]
+                    or index["unique"]
+                ):
+                    raise RuntimeError(
+                        index_name + " verification failed"
+                    )
+
+            product_foreign_keys = {
+                foreign_key["name"]: foreign_key
+                for foreign_key in inspector.get_foreign_keys(
+                    "products",
+                    schema="public",
+                )
+            }
+            for constraint_name, column_name, table_name in (
+                ("fk_products_category", "category_id", "categories"),
+                ("fk_products_supplier", "supplier_id", "suppliers"),
+            ):
+                foreign_key = product_foreign_keys.get(constraint_name)
+                if (
+                    foreign_key is None
+                    or foreign_key["constrained_columns"] != [column_name]
+                    or foreign_key["referred_table"] != table_name
+                    or foreign_key["referred_columns"] != ["id"]
+                    or foreign_key["options"].get("ondelete") != "RESTRICT"
+                ):
+                    raise RuntimeError(
+                        constraint_name + " verification failed"
                     )
 
     except Exception as exc:

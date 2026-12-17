@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     BigInteger,
@@ -11,9 +14,12 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+if TYPE_CHECKING:
+    from app.models.product import Product
 
 
 class Category(Base):
@@ -45,4 +51,9 @@ class Category(Base):
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
+    )
+    products: Mapped[list[Product]] = relationship(
+        "Product",
+        back_populates="category",
+        passive_deletes="all",
     )

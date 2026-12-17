@@ -14,7 +14,7 @@ from app.core.config import Settings
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
-from app.models import Product, User, UserRole
+from app.models import Category, Product, User, UserRole
 
 
 TEST_PASSWORD = "A-valid-test-password-2026"
@@ -43,6 +43,8 @@ def api(
         autoflush=False,
         expire_on_commit=False,
     )
+    with test_sessions.begin() as session:
+        session.add(Category(name="General"))
 
     def override_get_db() -> Iterator[Session]:
         with test_sessions() as session:
@@ -88,7 +90,7 @@ def product_payload(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
         "name": "Widget",
         "sku": "WIDGET-1",
-        "category": "General",
+        "category_id": 1,
         "cost_price": "10.00",
         "selling_price": "15.00",
     }
@@ -144,11 +146,33 @@ def test_product_listing_search_filter_pagination_and_qr_lookup(
     manager_headers = authorization_header(manager)
     employee_headers = authorization_header(employee)
 
+    drinkware = client.post(
+        "/api/v1/categories",
+        json={"name": "Drinkware"},
+        headers=manager_headers,
+    ).json()
+    stationery = client.post(
+        "/api/v1/categories",
+        json={"name": "Stationery"},
+        headers=manager_headers,
+    ).json()
     created = []
     for payload in [
-        product_payload(name="Travel Mug", sku="MUG-001", category="Drinkware"),
-        product_payload(name="Coffee Mug", sku="MUG-002", category="Drinkware"),
-        product_payload(name="Notebook", sku="NOTE-001", category="Stationery"),
+        product_payload(
+            name="Travel Mug",
+            sku="MUG-001",
+            category_id=drinkware["id"],
+        ),
+        product_payload(
+            name="Coffee Mug",
+            sku="MUG-002",
+            category_id=drinkware["id"],
+        ),
+        product_payload(
+            name="Notebook",
+            sku="NOTE-001",
+            category_id=stationery["id"],
+        ),
     ]:
         response = client.post(
             "/api/v1/products",
@@ -176,12 +200,17 @@ def test_product_listing_search_filter_pagination_and_qr_lookup(
 
     second_page = client.get(
         "/api/v1/products",
-        params={"category": "Drinkware", "page": 2, "page_size": 1},
+        params={
+            "category_id": drinkware["id"],
+            "page": 2,
+            "page_size": 1,
+        },
         headers=employee_headers,
     )
     assert second_page.json()["total"] == 2
     assert len(second_page.json()["items"]) == 1
     assert second_page.json()["items"][0]["id"] == created[1]["id"]
+    assert second_page.json()["items"][0]["category_name"] == "Drinkware"
 
     detail = client.get(
         f"/api/v1/products/{created[0]['id']}",
@@ -322,6 +351,30 @@ def test_product_creation_requires_sku(
     )
 
     assert response.status_code == 422
+
+
+def test_product_creation_requires_managed_category_id(
+    api: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, sessions = api
+    manager = insert_user(
+        sessions,
+        username="manager",
+        role=UserRole.INVENTORY_MANAGER,
+    )
+    headers = authorization_header(manager)
+    missing_id = product_payload()
+    del missing_id["category_id"]
+    legacy_text = product_payload(category="General")
+
+    assert (
+        client.post("/api/v1/products", json=missing_id, headers=headers).status_code
+        == 422
+    )
+    assert (
+        client.post("/api/v1/products", json=legacy_text, headers=headers).status_code
+        == 422
+    )
 
 
 def test_product_creation_accepts_maximum_stock_threshold(
