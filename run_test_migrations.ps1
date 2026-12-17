@@ -297,6 +297,7 @@ try:
     from alembic.config import Config
     from alembic.runtime.migration import MigrationContext
     from sqlalchemy import inspect
+    from app.db.incremental_migration import TARGET_REVISION
 
     alembic_config = Config("alembic.ini")
 
@@ -349,7 +350,7 @@ try:
                 raise RuntimeError("expected table verification failed")
             if "alembic_version" not in public_tables_after:
                 raise RuntimeError("Alembic revision table is missing")
-            if current_revision != "c7bac881ec22":
+            if current_revision != TARGET_REVISION:
                 raise RuntimeError("Alembic revision verification failed")
 
             users_columns = {
@@ -359,6 +360,14 @@ try:
             products_columns = {
                 column["name"]
                 for column in inspector.get_columns("products", schema="public")
+            }
+            categories_columns = {
+                column["name"]: column
+                for column in inspector.get_columns("categories", schema="public")
+            }
+            suppliers_columns = {
+                column["name"]: column
+                for column in inspector.get_columns("suppliers", schema="public")
             }
 
             if not {"username", "role", "hashed_password"}.issubset(users_columns):
@@ -370,6 +379,36 @@ try:
                 "qr_token",
             }.issubset(products_columns):
                 raise RuntimeError("products migration verification failed")
+            if not {"is_active", "updated_at"}.issubset(categories_columns):
+                raise RuntimeError(
+                    "categories managed-fields migration verification failed"
+                )
+            if "updated_at" not in suppliers_columns:
+                raise RuntimeError(
+                    "suppliers managed-fields migration verification failed"
+                )
+
+            if (
+                str(categories_columns["is_active"]["type"]).lower() != "boolean"
+                or categories_columns["is_active"]["nullable"]
+                or (categories_columns["is_active"]["default"] or "").lower()
+                not in {"true", "true::boolean", "true::bool"}
+            ):
+                raise RuntimeError("categories.is_active definition verification failed")
+            for table_name, column in (
+                ("categories", categories_columns["updated_at"]),
+                ("suppliers", suppliers_columns["updated_at"]),
+            ):
+                if (
+                    str(column["type"]).lower() != "timestamp"
+                    or getattr(column["type"], "timezone", None) is not False
+                    or column["nullable"]
+                    or "current_timestamp"
+                    not in (column["default"] or "").lower()
+                ):
+                    raise RuntimeError(
+                        table_name + ".updated_at definition verification failed"
+                    )
 
     except Exception as exc:
         print(
@@ -383,7 +422,7 @@ try:
     print("Current Alembic revision: " + current_revision)
     print("Legacy tables: 13 verified.")
     print("Internal sales-order tables: 2 verified.")
-    print("Users and products migration columns: verified.")
+    print("Users, products, categories, and suppliers migration columns: verified.")
     print("Development database targeted: NO.")
 
 finally:

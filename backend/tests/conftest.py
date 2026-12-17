@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
+from app.db.incremental_migration import TARGET_REVISION
 from postgres_test_config import (
     POSTGRES_TEST_DATABASE,
     get_postgres_test_database_url,
@@ -35,10 +36,10 @@ def postgres_test_engine() -> Iterator[Engine]:
             revisions = connection.execute(
                 text("SELECT version_num FROM public.alembic_version")
             ).scalars().all()
-            if revisions != ["9d5a41c7b2e8"]:
+            if revisions != [TARGET_REVISION]:
                 raise RuntimeError(
                     "PostgreSQL integration tests require Alembic revision "
-                    "9d5a41c7b2e8."
+                    f"{TARGET_REVISION}."
                 )
         yield engine
     finally:

@@ -55,6 +55,7 @@ The Alembic chain is:
 
 ```text
 b48ce1a72d06 -> 2c7e1ade1e19 -> 33d76aa6bc70 -> c7bac881ec22
+  -> 9d5a41c7b2e8 -> 6b83d4a19e27
 ```
 
 `b48ce1a72d06` is the baseline migration. It creates the original 13-table
@@ -63,6 +64,9 @@ legacy schema and the two indexes required by the following migrations.
 `role_id` and `password_hash` with the current user fields.
 `33d76aa6bc70` transforms the legacy `products` table to the current product
 fields. `c7bac881ec22` adds the separate internal sales-order tables.
+`9d5a41c7b2e8` adds inventory-movement indexes.
+`6b83d4a19e27` adds managed fields to the existing categories and suppliers
+tables. It is the current Alembic head.
 
 Alembic reads `DATABASE_URL` from application settings and imports the ORM
 metadata. Autogeneration ignores existing database tables that are not
@@ -85,9 +89,9 @@ users and products and add the internal sales-order tables.
 ### Upgrade an existing database
 
 Before upgrading an existing database, take an appropriate backup and inspect
-its schema and `alembic_version` state. If it is already tracked at a revision
-in the chain above, `alembic upgrade head` applies only the remaining
-migrations.
+its schema and `alembic_version` state. If it is already tracked at a revision in the chain above,
+`alembic upgrade head` applies only the remaining migrations through
+`6b83d4a19e27`.
 
 Do not run `alembic upgrade head` directly against an existing, unversioned
 legacy schema: the baseline would try to create tables that already exist. The
@@ -108,15 +112,17 @@ tables contain records, because the required username, role, and product-field
 mappings cannot be inferred. Do not bypass these guards; define and review an
 explicit data migration before proceeding with populated tables.
 
-### Incrementally migrate the PostgreSQL test database
+### Migrate the PostgreSQL test database
 
 For the existing `smart_inventory_test_db` database at revision
-`c7bac881ec22`, use the repository-root
+`9d5a41c7b2e8`, use the repository-root
 [`run_incremental_test_migration.ps1`](../run_incremental_test_migration.ps1).
-It prompts for credentials, verifies the database, schema, revision, and target
-index state, then applies and verifies the next Alembic revision. Do not use
-the root `run_test_migrations.ps1` for this existing database; that runner is
-for an empty schema.
+It prompts for credentials, verifies the database, schema, parent revision,
+managed-column state, and existing inventory-movement indexes, then upgrades
+and verifies revision `6b83d4a19e27`. The PostgreSQL test fixture also requires
+this revision. Do not use the root `run_test_migrations.ps1` for this existing
+database; that runner is only for a dedicated empty schema and applies the full
+migration chain.
 
 For later model changes, generate a revision with
 `alembic revision --autogenerate -m "describe change"`, review it, and apply it

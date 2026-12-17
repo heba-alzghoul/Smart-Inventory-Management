@@ -180,12 +180,12 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 from app.db.incremental_migration import (
+    ColumnDefinition,
     IndexDefinition,
     MigrationSafetyError,
     TEST_DATABASE,
     validate_database_context,
     validate_post_migration_state,
-    validate_pre_migration_revision,
     validate_pre_migration_state,
 )
 
@@ -194,6 +194,93 @@ INDEX_NAMES = (
     "idx_inventory_movements_product_date",
     "idx_inventory_movements_user_id",
 )
+
+def read_indexes(connection):
+    rows = connection.execute(
+        text("""
+            SELECT
+                index_namespace.nspname AS index_schema,
+                table_namespace.nspname AS table_schema,
+                table_relation.relname AS table_name,
+                index_relation.relname AS index_name,
+                index_data.indisunique AS is_unique,
+                index_data.indisvalid AS is_valid,
+                index_data.indisready AS is_ready,
+                index_data.indnatts AS column_count,
+                index_data.indnkeyatts AS key_column_count,
+                array_agg(attribute.attname ORDER BY index_key.ordinality)
+                    AS column_names
+            FROM pg_catalog.pg_class AS index_relation
+            JOIN pg_catalog.pg_namespace AS index_namespace
+              ON index_namespace.oid = index_relation.relnamespace
+            JOIN pg_catalog.pg_index AS index_data
+              ON index_data.indexrelid = index_relation.oid
+            JOIN pg_catalog.pg_class AS table_relation
+              ON table_relation.oid = index_data.indrelid
+            JOIN pg_catalog.pg_namespace AS table_namespace
+              ON table_namespace.oid = table_relation.relnamespace
+            JOIN LATERAL unnest(index_data.indkey) WITH ORDINALITY
+                AS index_key(attnum, ordinality) ON true
+            JOIN pg_catalog.pg_attribute AS attribute
+              ON attribute.attrelid = table_relation.oid
+             AND attribute.attnum = index_key.attnum
+            WHERE index_relation.relkind IN ('i', 'I')
+              AND index_relation.relname IN (:product_index, :user_index)
+            GROUP BY
+                index_namespace.nspname,
+                table_namespace.nspname,
+                table_relation.relname,
+                index_relation.relname,
+                index_data.indisunique,
+                index_data.indisvalid,
+                index_data.indisready,
+                index_data.indnatts,
+                index_data.indnkeyatts
+        """),
+        {
+            "product_index": INDEX_NAMES[0],
+            "user_index": INDEX_NAMES[1],
+        },
+    ).mappings().all()
+    return [
+        IndexDefinition(
+            name=row["index_name"],
+            schema=row["index_schema"],
+            table_schema=row["table_schema"],
+            table=row["table_name"],
+            columns=tuple(row["column_names"]),
+            unique=row["is_unique"],
+            valid=row["is_valid"],
+            ready=row["is_ready"],
+            column_count=row["column_count"],
+            key_column_count=row["key_column_count"],
+        )
+        for row in rows
+    ]
+
+
+def read_managed_columns(connection):
+    rows = connection.execute(
+        text("""
+            SELECT table_name, column_name, data_type, is_nullable, column_default
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND (
+                    (table_name = 'categories' AND column_name IN ('is_active', 'updated_at'))
+                 OR (table_name = 'suppliers' AND column_name = 'updated_at')
+              )
+        """)
+    ).mappings().all()
+    return [
+        ColumnDefinition(
+            table=row["table_name"],
+            name=row["column_name"],
+            data_type=row["data_type"],
+            nullable=row["is_nullable"] == "YES",
+            default=row["column_default"],
+        )
+        for row in rows
+    ]
 
 
 def main() -> None:
@@ -235,29 +322,25 @@ def main() -> None:
                 else []
             )
             if sys.argv[1] == "preflight":
-                validate_pre_migration_revision(revisions)
-
-            if sys.argv[1] == "preflight":
-                existing_index_names = connection.execute(
+                existing_tables = connection.execute(
                     text("""
-                        SELECT relation.relname
-                        FROM pg_catalog.pg_class AS relation
-                        JOIN pg_catalog.pg_namespace AS namespace
-                          ON namespace.oid = relation.relnamespace
-                        WHERE relation.relkind IN ('i', 'I')
-                          AND relation.relname IN (:product_index, :user_index)
-                    """),
-                    {
-                        "product_index": INDEX_NAMES[0],
-                        "user_index": INDEX_NAMES[1],
-                    },
+                        SELECT table_name
+                        FROM information_schema.tables
+                        WHERE table_schema = 'public'
+                          AND table_type = 'BASE TABLE'
+                    """)
                 ).scalars().all()
                 validate_pre_migration_state(
                     database,
                     active_schema,
                     effective_schemas,
                     revisions,
-                    existing_index_names,
+                    existing_tables,
+                    [
+                        (column.table, column.name)
+                        for column in read_managed_columns(connection)
+                    ],
+                    read_indexes(connection),
                 )
                 print("Pre-migration validation passed.")
                 return
@@ -265,73 +348,13 @@ def main() -> None:
             if sys.argv[1] != "postflight":
                 raise RuntimeError("Unknown validation phase.")
 
-            index_rows = connection.execute(
-                text("""
-                    SELECT
-                        index_namespace.nspname AS index_schema,
-                        table_namespace.nspname AS table_schema,
-                        table_relation.relname AS table_name,
-                        index_relation.relname AS index_name,
-                        index_data.indisunique AS is_unique,
-                        index_data.indisvalid AS is_valid,
-                        index_data.indisready AS is_ready,
-                        index_data.indnatts AS column_count,
-                        index_data.indnkeyatts AS key_column_count,
-                        array_agg(attribute.attname ORDER BY index_key.ordinality)
-                            AS column_names
-                    FROM pg_catalog.pg_class AS index_relation
-                    JOIN pg_catalog.pg_namespace AS index_namespace
-                      ON index_namespace.oid = index_relation.relnamespace
-                    JOIN pg_catalog.pg_index AS index_data
-                      ON index_data.indexrelid = index_relation.oid
-                    JOIN pg_catalog.pg_class AS table_relation
-                      ON table_relation.oid = index_data.indrelid
-                    JOIN pg_catalog.pg_namespace AS table_namespace
-                      ON table_namespace.oid = table_relation.relnamespace
-                    JOIN LATERAL unnest(index_data.indkey) WITH ORDINALITY
-                        AS index_key(attnum, ordinality) ON true
-                    JOIN pg_catalog.pg_attribute AS attribute
-                      ON attribute.attrelid = table_relation.oid
-                     AND attribute.attnum = index_key.attnum
-                    WHERE index_relation.relkind IN ('i', 'I')
-                      AND index_relation.relname IN (:product_index, :user_index)
-                    GROUP BY
-                        index_namespace.nspname,
-                        table_namespace.nspname,
-                        table_relation.relname,
-                        index_relation.relname,
-                        index_data.indisunique,
-                        index_data.indisvalid,
-                        index_data.indisready,
-                        index_data.indnatts,
-                        index_data.indnkeyatts
-                """),
-                {
-                    "product_index": INDEX_NAMES[0],
-                    "user_index": INDEX_NAMES[1],
-                },
-            ).mappings().all()
-            indexes = [
-                IndexDefinition(
-                    name=row["index_name"],
-                    schema=row["index_schema"],
-                    table_schema=row["table_schema"],
-                    table=row["table_name"],
-                    columns=tuple(row["column_names"]),
-                    unique=row["is_unique"],
-                    valid=row["is_valid"],
-                    ready=row["is_ready"],
-                    column_count=row["column_count"],
-                    key_column_count=row["key_column_count"],
-                )
-                for row in index_rows
-            ]
             validate_post_migration_state(
                 database,
                 active_schema,
                 effective_schemas,
                 revisions,
-                indexes,
+                read_managed_columns(connection),
+                read_indexes(connection),
             )
             print("Post-migration validation passed.")
     finally:
