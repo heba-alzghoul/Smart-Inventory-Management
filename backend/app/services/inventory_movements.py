@@ -9,8 +9,18 @@ from app.core.errors import api_exception
 from app.models.inventory_movement import InventoryMovement
 from app.models.product import Product
 from app.models.user import User
-from app.schemas.inventory_movements import MovementCreate, MovementOperation
+from app.schemas.inventory_movements import (
+    AdjustmentDirection,
+    CustomerReturnCreate,
+    MovementCreate,
+    MovementOperation,
+    MovementType,
+    StockAdjustmentCreate,
+)
 from starlette import status
+
+
+_MAX_STOCK = 2_147_483_647
 
 
 def _product_not_found() -> HTTPException:
@@ -61,31 +71,54 @@ def append_stock_movement(
     session: Session,
     *,
     product: Product,
-    movement_type: MovementOperation,
+    movement_type: MovementOperation | MovementType | str,
     quantity: int,
     actor: User,
     notes: str | None = None,
     reference_type: str | None = None,
     reference_id: int | None = None,
+    sales_order_id: int | None = None,
+    adjustment_direction: AdjustmentDirection | None = None,
 ) -> InventoryMovement:
     if not product.is_active:
         raise _product_inactive()
 
-    if movement_type == MovementOperation.OUT:
+    movement_value = (
+        movement_type.value
+        if isinstance(movement_type, (MovementOperation, MovementType))
+        else movement_type
+    )
+    if movement_value == "ADJUSTMENT":
+        if adjustment_direction is None or not notes or not notes.strip():
+            raise api_exception(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "INVALID_ADJUSTMENT",
+                "Adjustments require an increase/decrease direction and a reason.",
+            )
+
+    quantity_before = product.quantity_on_hand
+    is_decrease = movement_value in {"OUT", "ADJUSTMENT_OUT"} or (
+        movement_value == "ADJUSTMENT"
+        and adjustment_direction == AdjustmentDirection.DECREASE
+    )
+    if is_decrease:
         if quantity > product.quantity_on_hand:
             raise _insufficient_stock()
-        new_quantity = product.quantity_on_hand - quantity
+        new_quantity = quantity_before - quantity
     else:
-        new_quantity = product.quantity_on_hand + quantity
-        if new_quantity > 2_147_483_647:
+        new_quantity = quantity_before + quantity
+        if new_quantity > _MAX_STOCK:
             raise _stock_limit_exceeded()
     product.quantity_on_hand = new_quantity
 
     movement = InventoryMovement(
         product_id=product.id,
         user_id=actor.id,
-        movement_type=movement_type.value,
+        sales_order_id=sales_order_id,
+        movement_type=movement_value,
         quantity=quantity,
+        quantity_before=quantity_before,
+        quantity_after=new_quantity,
         reference_type=reference_type,
         reference_id=reference_id,
         notes=notes,
@@ -95,15 +128,20 @@ def append_stock_movement(
     return movement
 
 
-def record_movement(
+def _record_product_movement(
     session: Session,
-    request: MovementCreate,
+    *,
+    product_id: int,
+    movement_type: MovementOperation | MovementType,
+    quantity: int,
     actor: User,
+    notes: str | None,
+    adjustment_direction: AdjustmentDirection | None = None,
 ) -> InventoryMovement:
     try:
         product = session.scalar(
             select(Product)
-            .where(Product.id == request.product_id)
+            .where(Product.id == product_id)
             .with_for_update()
         )
         if product is None:
@@ -111,10 +149,11 @@ def record_movement(
         movement = append_stock_movement(
             session,
             product=product,
-            movement_type=request.movement_type,
-            quantity=request.quantity,
+            movement_type=movement_type,
+            quantity=quantity,
             actor=actor,
-            notes=request.notes,
+            notes=notes,
+            adjustment_direction=adjustment_direction,
         )
         session.flush()
         session.commit()
@@ -130,14 +169,61 @@ def record_movement(
         raise
 
 
+def record_movement(
+    session: Session,
+    request: MovementCreate,
+    actor: User,
+) -> InventoryMovement:
+    return _record_product_movement(
+        session,
+        product_id=request.product_id,
+        movement_type=request.movement_type,
+        quantity=request.quantity,
+        actor=actor,
+        notes=request.notes,
+    )
+
+
+def record_stock_adjustment(
+    session: Session,
+    request: StockAdjustmentCreate,
+    actor: User,
+) -> InventoryMovement:
+    return _record_product_movement(
+        session,
+        product_id=request.product_id,
+        movement_type=MovementType.ADJUSTMENT,
+        quantity=request.quantity,
+        actor=actor,
+        notes=request.reason,
+        adjustment_direction=request.direction,
+    )
+
+
+def record_customer_return(
+    session: Session,
+    request: CustomerReturnCreate,
+    actor: User,
+) -> InventoryMovement:
+    return _record_product_movement(
+        session,
+        product_id=request.product_id,
+        movement_type=MovementType.RETURN,
+        quantity=request.quantity,
+        actor=actor,
+        notes=request.reason,
+    )
+
+
 def list_movements(
     session: Session,
     *,
     page: int,
     page_size: int,
     product_id: int | None,
-    movement_type: MovementOperation | None,
+    movement_type: MovementType | None,
     employee_id: int | None,
+    sales_order_id: int | None,
     from_time: datetime | None,
     to_time: datetime | None,
 ) -> tuple[list[InventoryMovement], int]:
@@ -157,6 +243,8 @@ def list_movements(
         )
     if employee_id is not None:
         filters.append(InventoryMovement.user_id == employee_id)
+    if sales_order_id is not None:
+        filters.append(InventoryMovement.sales_order_id == sales_order_id)
     if from_time is not None:
         filters.append(
             InventoryMovement.created_at >= _utc_naive(from_time)
@@ -182,6 +270,33 @@ def list_movements(
         .limit(page_size)
     ).all()
     return movements, total
+
+
+def list_product_movements(
+    session: Session,
+    product_id: int,
+    *,
+    page: int,
+    page_size: int,
+    movement_type: MovementType | None,
+    employee_id: int | None,
+    sales_order_id: int | None,
+    from_time: datetime | None,
+    to_time: datetime | None,
+) -> tuple[list[InventoryMovement], int]:
+    if session.get(Product, product_id) is None:
+        raise _product_not_found()
+    return list_movements(
+        session,
+        page=page,
+        page_size=page_size,
+        product_id=product_id,
+        movement_type=movement_type,
+        employee_id=employee_id,
+        sales_order_id=sales_order_id,
+        from_time=from_time,
+        to_time=to_time,
+    )
 
 
 def get_movement(session: Session, movement_id: int) -> InventoryMovement:

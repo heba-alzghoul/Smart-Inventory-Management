@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query, Response, status
+from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_active_user, require_roles
@@ -12,6 +13,8 @@ from app.schemas.products import (
     ProductResponse,
     ProductUpdate,
 )
+from app.schemas.inventory_movements import MovementPage, MovementType
+from app.services.inventory_movements import list_product_movements
 from app.services.products import (
     create_product,
     deactivate_product,
@@ -95,6 +98,42 @@ def get_product_endpoint(
     session: Session = Depends(get_db),
 ) -> ProductResponse:
     return get_product(session, product_id)
+
+
+@router.get(
+    "/{product_id}/movements",
+    response_model=MovementPage,
+    summary="List a product's inventory movement history",
+    dependencies=[Depends(get_active_user)],
+)
+def list_product_movement_history(
+    product_id: int = Path(ge=1),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=100),
+    movement_type: MovementType | None = Query(default=None),
+    employee_id: int | None = Query(default=None, ge=1),
+    sales_order_id: int | None = Query(default=None, ge=1),
+    from_time: AwareDatetime | None = Query(default=None, alias="from"),
+    to_time: AwareDatetime | None = Query(default=None, alias="to"),
+    session: Session = Depends(get_db),
+) -> MovementPage:
+    movements, total = list_product_movements(
+        session,
+        product_id,
+        page=page,
+        page_size=page_size,
+        movement_type=movement_type,
+        employee_id=employee_id,
+        sales_order_id=sales_order_id,
+        from_time=from_time,
+        to_time=to_time,
+    )
+    return MovementPage(
+        items=movements,
+        page=page,
+        page_size=page_size,
+        total=total,
+    )
 
 
 @router.patch(

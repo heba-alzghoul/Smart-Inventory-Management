@@ -4,6 +4,7 @@ import pytest
 
 from app.db.incremental_migration import (
     CURRENT_REVISION,
+    LATEST_REVISION,
     TARGET_REVISION,
     ColumnDefinition,
     ForeignKeyDefinition,
@@ -142,7 +143,9 @@ def test_incremental_revisions_match_the_current_migration_chain() -> None:
     target = scripts.get_revision(TARGET_REVISION)
 
     assert target.down_revision == CURRENT_REVISION
-    assert scripts.get_heads() == [TARGET_REVISION]
+    latest = scripts.get_revision(LATEST_REVISION)
+    assert latest.down_revision == TARGET_REVISION
+    assert scripts.get_heads() == [LATEST_REVISION]
 
 
 def test_pre_migration_validation_accepts_expected_state() -> None:

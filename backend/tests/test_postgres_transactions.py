@@ -20,8 +20,16 @@ from app.models import (
     UserRole,
 )
 from app.models.sales_order import SalesOrderItem, SalesOrderStatus
-from app.schemas.inventory_movements import MovementCreate, MovementOperation
-from app.services.inventory_movements import record_movement
+from app.schemas.inventory_movements import (
+    AdjustmentDirection,
+    MovementCreate,
+    MovementOperation,
+    StockAdjustmentCreate,
+)
+from app.services.inventory_movements import (
+    record_movement,
+    record_stock_adjustment,
+)
 from app.services.sales_orders import confirm_sales_order
 
 
@@ -118,8 +126,11 @@ class PostgreSQLTestData:
                 )
             if self.order_ids:
                 movement_filters.append(
-                    (InventoryMovement.reference_type == "INTERNAL_SALES_ORDER")
-                    & InventoryMovement.reference_id.in_(self.order_ids)
+                    (InventoryMovement.sales_order_id.in_(self.order_ids))
+                    | (
+                        (InventoryMovement.reference_type == "INTERNAL_SALES_ORDER")
+                        & InventoryMovement.reference_id.in_(self.order_ids)
+                    )
                 )
             if movement_filters:
                 session.execute(
@@ -208,6 +219,8 @@ def test_postgres_movement_commit_persists_stock_and_ledger(
         assert saved_movement.product_id == product.id
         assert saved_movement.quantity == 3
         assert saved_movement.movement_type == "IN"
+        assert saved_movement.quantity_before == 6
+        assert saved_movement.quantity_after == 9
 
 
 def test_postgres_movement_failure_rolls_back_executed_stock_update(
@@ -285,6 +298,11 @@ def test_postgres_order_confirmation_commits_stock_and_movements_together(
         assert {movement.quantity for movement in movements} == {2, 4}
         assert all(movement.user_id == actor.id for movement in movements)
         assert all(movement.movement_type == "OUT" for movement in movements)
+        assert all(movement.sales_order_id == order.id for movement in movements)
+        assert {
+            (movement.quantity_before, movement.quantity_after)
+            for movement in movements
+        } == {(7, 5), (6, 2)}
 
 
 def test_postgres_failed_confirmation_leaves_no_partial_changes(
@@ -403,3 +421,57 @@ def test_postgres_concurrent_confirmations_cannot_oversell(
         ).all()
         assert len(movements) == 1
         assert movements[0].quantity == 4
+
+
+def test_postgres_concurrent_adjustments_serialize_and_prevent_negative_stock(
+    postgres_data: PostgreSQLTestData,
+) -> None:
+    actor = postgres_data.create_user()
+    product = postgres_data.create_product(quantity=5)
+    barrier = Barrier(2)
+
+    def adjust_stock() -> tuple[str, int, int | None, str | None]:
+        with postgres_data.sessions() as session:
+            manager = session.get(User, actor.id)
+            assert manager is not None
+            backend_pid = session.scalar(text("SELECT pg_backend_pid()"))
+            barrier.wait(timeout=15)
+            try:
+                record_stock_adjustment(
+                    session,
+                    StockAdjustmentCreate(
+                        product_id=product.id,
+                        direction=AdjustmentDirection.DECREASE,
+                        quantity=4,
+                        reason="Concurrent count correction",
+                    ),
+                    manager,
+                )
+                return "adjusted", backend_pid, None, None
+            except HTTPException as error:
+                return (
+                    "rejected",
+                    backend_pid,
+                    error.status_code,
+                    error.detail.get("code"),
+                )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: adjust_stock(), range(2)))
+
+    assert len({result[1] for result in results}) == 2
+    assert [result[0] for result in results].count("adjusted") == 1
+    rejected = next(result for result in results if result[0] == "rejected")
+    assert rejected[2:] == (409, "INSUFFICIENT_STOCK")
+    with postgres_data.sessions() as verification:
+        saved_product = verification.get(Product, product.id)
+        assert saved_product is not None
+        assert saved_product.quantity_on_hand == 1
+        movements = verification.scalars(
+            select(InventoryMovement).where(
+                InventoryMovement.product_id == product.id
+            )
+        ).all()
+        assert len(movements) == 1
+        assert movements[0].quantity_before == 5
+        assert movements[0].quantity_after == 1

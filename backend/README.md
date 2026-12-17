@@ -1,9 +1,10 @@
 # Smart Inventory Backend
 
-This directory contains the backend foundation, User and Product persistence
-models, authentication, role-based user account management, and the Product
-Management, Inventory Movement, and internal Sales Order APIs. Forecasting is
-not implemented.
+This directory contains the backend foundation, User, Product, Category,
+Supplier, and Inventory Movement persistence models, authentication,
+role-based user account management, and Product Management, Inventory
+Adjustment/Audit History, and internal Sales Order APIs. Forecasting is not
+implemented.
 
 ## Python environment
 
@@ -56,6 +57,7 @@ The Alembic chain is:
 ```text
 b48ce1a72d06 -> 2c7e1ade1e19 -> 33d76aa6bc70 -> c7bac881ec22
   -> 9d5a41c7b2e8 -> 6b83d4a19e27 -> a47c91de503b
+  -> d2af8c6e419b
 ```
 
 `b48ce1a72d06` is the baseline migration. It creates the original 13-table
@@ -67,7 +69,9 @@ fields. `c7bac881ec22` adds the separate internal sales-order tables.
 `9d5a41c7b2e8` adds inventory-movement indexes.
 `6b83d4a19e27` adds managed fields to the existing categories and suppliers
 tables. `a47c91de503b` backfills product category relationships, adds the
-optional supplier relationship, and is the current Alembic head.
+optional supplier relationship. `d2af8c6e419b` adds stock snapshots and a
+constrained sales-order link to inventory movements, and is the current
+Alembic head.
 
 Alembic reads `DATABASE_URL` from application settings and imports the ORM
 metadata. Autogeneration ignores existing database tables that are not
@@ -92,7 +96,10 @@ users and products and add the internal sales-order tables.
 Before upgrading an existing database, take an appropriate backup and inspect
 its schema and `alembic_version` state. If it is already tracked at a revision
 in the chain above, `alembic upgrade head` applies only the remaining
-migrations through `a47c91de503b`.
+migrations through `d2af8c6e419b`.
+The existing incremental test migration script is intentionally pinned to
+the earlier category-link revision `a47c91de503b`; it does not apply the later
+inventory-ledger migration.
 
 Do not run `alembic upgrade head` directly against an existing, unversioned
 legacy schema: the baseline would try to create tables that already exist. The
@@ -120,10 +127,12 @@ For the existing `smart_inventory_test_db` database at revision
 [`run_incremental_test_migration.ps1`](../run_incremental_test_migration.ps1).
 It prompts for credentials, verifies the database, schema, parent revision,
 product/category/supplier column state, and existing index definitions, then
-upgrades and verifies revision `a47c91de503b`. The PostgreSQL test fixture also
-requires this revision. Do not use the root `run_test_migrations.ps1` for this
-existing database; that runner is only for a dedicated empty schema and applies
-the full migration chain.
+upgrades and verifies revision `a47c91de503b`. The PostgreSQL test fixture
+requires the current head `d2af8c6e419b`; the new head migration must therefore
+be reviewed and applied separately before PostgreSQL integration tests can run.
+Do not use the root `run_test_migrations.ps1` for this existing database; that
+runner is only for a dedicated empty schema and applies the full migration
+chain.
 
 For later model changes, generate a revision with
 `alembic revision --autogenerate -m "describe change"`, review it, and apply it
@@ -165,6 +174,39 @@ products to suppliers. Downgrade removes only the product relationship columns,
 foreign keys, and indexes; it retains category records and the legacy product
 text column to avoid discarding data. Downgrade is refused if products have
 supplier assignments, because those new relationships have no legacy column.
+
+## Inventory adjustments and audit history
+
+Inventory changes use the existing append-only movement ledger. New operations
+lock the product row and commit the stock update and movement in one transaction.
+Receiving and issuing remain available through `POST /api/v1/movements` to
+authenticated staff. `POST /api/v1/movements/returns` records incoming customer
+returns. Admins and Inventory Managers only can use
+`POST /api/v1/movements/adjustments`, which requires a positive quantity,
+`direction` (`INCREASE` or `DECREASE`), and a nonblank reason. Employees cannot
+make arbitrary stock adjustments.
+
+Movement history is available through:
+
+- `GET /api/v1/movements` with pagination and optional product, type, employee,
+  sales-order, and timestamp filters.
+- `GET /api/v1/movements/{movement_id}` for a movement detail.
+- `GET /api/v1/products/{product_id}/movements` for a product's history with
+  the same filters and pagination.
+
+Responses include the authenticated employee, quantity magnitude, before/after
+stock, derived signed quantity delta, reason/notes, timestamp, and optional
+sales-order link. Historical movements retain `null` before/after values when
+their original stock snapshots are unknown; the migration does not infer them.
+Sales-order confirmation records one movement per product with a direct
+restrictive foreign key and a database uniqueness guard. It remains atomic with
+stock updates and cannot be repeated after confirmation.
+
+Migration `d2af8c6e419b` preserves existing movements, backfills valid legacy
+sales-order references, and aborts if it finds orphaned or duplicate order
+movement links. Its downgrade refuses to discard recorded stock snapshots or
+unified adjustment movements. No migration is run automatically by the
+application or test fixture.
 
 ## Internal sales orders
 

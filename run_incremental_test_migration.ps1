@@ -5,6 +5,7 @@ if ([string]::IsNullOrWhiteSpace($PSScriptRoot)) {
 
 $RepositoryPath = $PSScriptRoot
 $BackendPath = Join-Path $RepositoryPath 'backend'
+$MigrationTarget = 'a47c91de503b'
 $LocationPushed = $false
 $TempPythonScript = $null
 $SecureUsername = $null
@@ -450,10 +451,10 @@ except Exception as exc:
 
     $MigrationArguments = @()
     $MigrationArguments += $PythonPrefix
-    $MigrationArguments += @('-m', 'alembic', 'upgrade', 'head')
+    $MigrationArguments += @('-m', 'alembic', 'upgrade', $MigrationTarget)
     & $Python.Executable @MigrationArguments *> $null
     if ($LASTEXITCODE -ne 0) {
-        throw 'python -m alembic upgrade head failed; no recovery was attempted.'
+        throw 'The verified incremental migration target failed; no recovery was attempted.'
     }
 
     $ValidationArguments = @()

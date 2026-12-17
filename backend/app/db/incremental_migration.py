@@ -5,6 +5,7 @@ from dataclasses import dataclass
 TEST_DATABASE = "smart_inventory_test_db"
 CURRENT_REVISION = "6b83d4a19e27"
 TARGET_REVISION = "a47c91de503b"
+LATEST_REVISION = "d2af8c6e419b"
 
 _MOVEMENT_INDEX_COLUMNS = {
     "idx_inventory_movements_product_date": ("product_id", "created_at"),

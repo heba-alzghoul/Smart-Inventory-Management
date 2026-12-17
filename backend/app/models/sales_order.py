@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     BigInteger,
@@ -17,6 +18,9 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+if TYPE_CHECKING:
+    from app.models.inventory_movement import InventoryMovement
 
 
 class SalesOrderStatus(str, Enum):
@@ -89,6 +93,10 @@ class SalesOrder(Base):
     items: Mapped[list["SalesOrderItem"]] = relationship(
         back_populates="order",
         order_by="SalesOrderItem.id",
+    )
+    inventory_movements: Mapped[list["InventoryMovement"]] = relationship(
+        back_populates="sales_order",
+        passive_deletes="all",
     )
 
     @property

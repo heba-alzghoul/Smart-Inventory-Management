@@ -143,7 +143,8 @@ Every protected endpoint must enforce permissions on the server. Hiding a fronte
 | Create and update products and managed categories                     |   Yes |               Yes |                                                                      No |
 | Manage supplier reference records                                     |   Yes |               Yes |                                                                      No |
 | Deactivate products, categories, and suppliers                        |   Yes |               Yes |                                                                      No |
-| Receive, issue, and adjust stock                                      |   Yes |               Yes |                                                                     Yes |
+| Receive, issue, and record customer returns                            |   Yes |               Yes |                                                                     Yes |
+| Perform manual stock adjustments with a reason                         |   Yes |               Yes |                                                                      No |
 | Create and edit draft internal sales orders                           |   Yes |               Yes |                                                                     Yes |
 | Confirm draft internal sales orders                                   |   Yes |               Yes |                                                                      No |
 | Cancel draft internal sales orders                                    |   Yes |               Yes |                                                            Own drafts |
@@ -205,13 +206,17 @@ Movements are append-only and include:
 - `id`
 - `product_id` (foreign key)
 - `actor_user_id` (foreign key; preserve actor reference)
-- `movement_type`: `RECEIVE`, `ISSUE`, `SALE`, `ADJUSTMENT`, or `SALES_ORDER_FULFILLMENT`
+- `movement_type`: `IN`, `OUT`, `RETURN`, or `ADJUSTMENT` (legacy adjustment values remain readable)
 - `quantity` (positive integer magnitude)
-- `quantity_before` and `quantity_after` (nonnegative integers)
+- `quantity_before` and `quantity_after` (nullable for legacy rows whose snapshots are unknown)
 - `reason` (required for adjustments and compensating corrections)
 - `reference` and `note` (optional, bounded length)
-- `sales_order_id` (nullable link where the movement fulfills an order)
+- `sales_order_id` (nullable restrictive foreign key where the movement fulfills an order)
 - `created_at` (UTC system timestamp)
+
+The signed `quantity_delta` is derived from before/after snapshots. Never invent
+snapshots for existing movements. Sales-order fulfillment is recorded as `OUT`
+and must have at most one movement per order/product.
 
 The backend computes signed effect, before/after values, actor, and timestamp. Do not accept authoritative before/after values or actor identity from clients. Never edit or delete an existing movement through ordinary API operations.
 
@@ -235,11 +240,10 @@ Persist forecast metadata only if useful. Suggested fields include product, hori
 
 All stock changes must execute in a database transaction that locks or conditionally updates the affected product rows. Concurrent requests must not oversell, produce negative stock, or create duplicate effects. Insert the movement and update the product quantity in the same transaction. If either action fails, neither should persist.
 
-1. **Receiving:** active product and positive integer quantity required. `after = before + quantity`.
-2. **Issuing:** active product and positive integer quantity required. `after = before - quantity`; reject if this would be negative.
-3. **Sale:** represents a manual internal sale movement and decreases stock using the same nonnegative-stock rule. It does not imply payment or external order integration.
-4. **Adjustment:** authorized staff provide a target quantity or signed delta and a required reason. The server computes the resulting quantity, rejects negative stock, and records an `ADJUSTMENT` movement with before/after values. Choose one request representation and document it consistently.
-5. **Sales-order fulfillment:** confirming a draft order checks all product lines and deducts all quantities atomically. Create one linked movement per order line. If any product is inactive, missing, or short of stock, roll back the entire confirmation with no stock changes or movements.
+1. **Receiving and returns:** active product and positive integer quantity required. `after = before + quantity`; record `IN` or `RETURN`.
+2. **Issuing:** active product and positive integer quantity required. `after = before - quantity`; reject if this would be negative and record `OUT`.
+3. **Adjustment:** Admins and Inventory Managers increase or decrease by a positive quantity with a required reason. The server computes the resulting quantity, rejects negative stock, and records an `ADJUSTMENT` movement with before/after values.
+4. **Sales-order fulfillment:** confirming a draft order checks all product lines and deducts all quantities atomically. Create one linked movement per order line. If any product is inactive, missing, or short of stock, roll back the entire confirmation with no stock changes or movements.
 
 Use row locking where supported by PostgreSQL or a conditional update that prevents stale quantity writes. Keep transactions short. Prevent repeated order confirmation from deducting stock twice. Support an idempotency mechanism for stock mutation requests if appropriate; at minimum enforce state transitions and handle client retries safely.
 
@@ -375,11 +379,11 @@ At minimum, document and implement endpoints equivalent to:
 
 ### Inventory and movements
 
-- `POST /api/v1/inventory/receive`
-- `POST /api/v1/inventory/issue`
-- `POST /api/v1/inventory/sale`
-- `POST /api/v1/inventory/adjust`
-- `GET /api/v1/movements?product_id=&sku=&type=&actor_id=&from=&to=&order_id=&page=&page_size=`
+- `POST /api/v1/movements` — authenticated `IN` or `OUT`.
+- `POST /api/v1/movements/returns` — authenticated customer return (`RETURN`).
+- `POST /api/v1/movements/adjustments` — Admin/Inventory Manager only; direction, positive quantity, and required reason.
+- `GET /api/v1/movements?product_id=&movement_type=&employee_id=&sales_order_id=&from=&to=&page=&page_size=`
+- `GET /api/v1/movements/{movement_id}` and `GET /api/v1/products/{product_id}/movements`
 
 Mutation responses should include movement ID/type, product, signed effect or magnitude, before/after quantities, timestamp, and actor/order reference as appropriate. Validate and bound page sizes, date ranges, and text lengths.
 

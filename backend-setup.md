@@ -164,9 +164,9 @@ Use SQLAlchemy 2.x style and Alembic migrations. Use integer or UUID primary key
 
 ### `inventory_movements`
 
-- `id`, `product_id` FK, `user_id` FK, optional `sales_order_id` FK, `movement_type` (`RECEIVE`, `ISSUE`, `SALE`, `ADJUSTMENT`), positive integer `quantity` magnitude, signed `quantity_delta`, `quantity_before`, `quantity_after`, required reason for adjustment, optional reference/note, `created_at`.
+- `id`, `product_id` FK, nullable legacy `user_id` FK (required for new operations), optional restrictive `sales_order_id` FK, `movement_type` (`IN`, `OUT`, `RETURN`, `ADJUSTMENT`; legacy `ADJUSTMENT_IN`/`ADJUSTMENT_OUT` remain readable), positive integer `quantity` magnitude, nullable legacy `quantity_before` and `quantity_after` snapshots, required adjustment reason stored in `notes`, optional reference/note, `created_at`. The signed quantity delta is derived from snapshots; do not infer snapshots for existing rows.
 - Append-only through normal API. A correction is a new compensating adjustment with reason, never an edit/delete of old movement.
-- `SALE` movement lines link to the order and product. One movement per product line on confirmation.
+- Sales-order fulfillment is recorded as `OUT`, linked to the order and product. Enforce at most one movement per order/product on confirmation.
 
 ### `audit_events` (recommended)
 
@@ -187,9 +187,9 @@ Use SQLAlchemy 2.x style and Alembic migrations. Use integer or UUID primary key
 
 1. Only active products can receive new stock operations or order lines.
 2. Quantities are positive integers. Reject zero, negative, decimal, NaN, and excessively large values.
-3. Receive: `after = before + quantity`; create `RECEIVE` movement.
-4. Issue: `after = before - quantity`; reject if result is negative.
-5. Adjustment: set a reviewed target or signed delta only for Admin/Inventory Manager; require a reason; record the resulting movement and before/after values. Never edit stock directly.
+3. Receive or customer return: `after = before + quantity`; create an `IN` or `RETURN` movement.
+4. Issue: `after = before - quantity`; reject if result is negative and create an `OUT` movement.
+5. Adjustment: increase or decrease by a positive quantity only for Admin/Inventory Manager; require a nonblank reason; record `ADJUSTMENT` and the resulting before/after values. Never edit stock directly.
 6. Update product quantity and append ledger row inside the same DB transaction. Roll back both on any error.
 7. Prevent overselling under concurrent requests using row locks (`SELECT ... FOR UPDATE` on PostgreSQL) or an atomic conditional update and check affected row count. A conflict returns a clear 409 response.
 8. The server computes before/after/delta. Ignore or reject client-supplied stock totals.
@@ -286,9 +286,10 @@ All routes under `/api/v1`. Use consistent pagination (`page >= 1`, bounded `pag
 
 ### Inventory, orders, ledger, dashboard
 
-- `POST /inventory/receive` — product ID, quantity, reference/note.
-- `POST /inventory/issue` — product ID, quantity, reason/reference/note.
-- `POST /inventory/adjustments` — manager/admin only, quantity delta or target with required reason; select one clear request model.
+- `POST /api/v1/movements` — authenticated `IN` or `OUT` with product ID and positive quantity.
+- `POST /api/v1/movements/returns` — authenticated employee, product ID, positive quantity, optional reason.
+- `POST /api/v1/movements/adjustments` — Admin/Inventory Manager only; direction (`INCREASE` or `DECREASE`), positive quantity, and required reason.
+- `GET /api/v1/movements/{movement_id}` and `GET /api/v1/products/{product_id}/movements` — authenticated audit detail and product history.
 - `POST /sales-orders` — create draft with item lines.
 - `GET /sales-orders` — paginated with status/date filters.
 - `GET /sales-orders/{id}` — order and line details/history.

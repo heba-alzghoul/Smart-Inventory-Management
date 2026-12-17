@@ -297,7 +297,7 @@ try:
     from alembic.config import Config
     from alembic.runtime.migration import MigrationContext
     from sqlalchemy import inspect
-    from app.db.incremental_migration import TARGET_REVISION
+    from app.db.incremental_migration import LATEST_REVISION
 
     alembic_config = Config("alembic.ini")
 
@@ -350,7 +350,7 @@ try:
                 raise RuntimeError("expected table verification failed")
             if "alembic_version" not in public_tables_after:
                 raise RuntimeError("Alembic revision table is missing")
-            if current_revision != TARGET_REVISION:
+            if current_revision != LATEST_REVISION:
                 raise RuntimeError("Alembic revision verification failed")
 
             users_columns = {
@@ -368,6 +368,13 @@ try:
             suppliers_columns = {
                 column["name"]: column
                 for column in inspector.get_columns("suppliers", schema="public")
+            }
+            movement_columns = {
+                column["name"]: column
+                for column in inspector.get_columns(
+                    "inventory_movements",
+                    schema="public",
+                )
             }
 
             if not {"username", "role", "hashed_password"}.issubset(users_columns):
@@ -394,6 +401,25 @@ try:
             if "updated_at" not in suppliers_columns:
                 raise RuntimeError(
                     "suppliers managed-fields migration verification failed"
+                )
+            if not {
+                "sales_order_id",
+                "quantity_before",
+                "quantity_after",
+            }.issubset(movement_columns):
+                raise RuntimeError(
+                    "inventory movement audit-column verification failed"
+                )
+            if any(
+                not movement_columns[column_name]["nullable"]
+                for column_name in (
+                    "sales_order_id",
+                    "quantity_before",
+                    "quantity_after",
+                )
+            ):
+                raise RuntimeError(
+                    "inventory movement legacy-nullability verification failed"
                 )
 
             if (
@@ -469,6 +495,90 @@ try:
                         constraint_name + " verification failed"
                     )
 
+            movement_indexes = {
+                index["name"]: index
+                for index in inspector.get_indexes(
+                    "inventory_movements",
+                    schema="public",
+                )
+            }
+            for index_name, column_names in (
+                (
+                    "idx_inventory_movements_type_date",
+                    ["movement_type", "created_at"],
+                ),
+                ("idx_inventory_movements_sales_order_id", ["sales_order_id"]),
+            ):
+                index = movement_indexes.get(index_name)
+                if (
+                    index is None
+                    or index["column_names"] != column_names
+                    or index["unique"]
+                ):
+                    raise RuntimeError(index_name + " verification failed")
+
+            unique_order_product = movement_indexes.get(
+                "uq_inventory_movements_sales_order_product"
+            )
+            if (
+                unique_order_product is None
+                or unique_order_product["column_names"]
+                != ["sales_order_id", "product_id"]
+                or not unique_order_product["unique"]
+                or "sales_order_id IS NOT NULL"
+                not in str(
+                    unique_order_product.get("dialect_options", {}).get(
+                        "postgresql_where",
+                        "",
+                    )
+                )
+            ):
+                raise RuntimeError(
+                    "sales-order movement uniqueness verification failed"
+                )
+
+            movement_foreign_keys = {
+                foreign_key["name"]: foreign_key
+                for foreign_key in inspector.get_foreign_keys(
+                    "inventory_movements",
+                    schema="public",
+                )
+            }
+            sales_order_foreign_key = movement_foreign_keys.get(
+                "fk_inventory_movements_sales_order"
+            )
+            if (
+                sales_order_foreign_key is None
+                or sales_order_foreign_key["constrained_columns"]
+                != ["sales_order_id"]
+                or sales_order_foreign_key["referred_table"]
+                != "internal_sales_orders"
+                or sales_order_foreign_key["referred_columns"] != ["id"]
+                or sales_order_foreign_key["options"].get("ondelete")
+                != "RESTRICT"
+            ):
+                raise RuntimeError(
+                    "sales-order movement foreign key verification failed"
+                )
+
+            movement_checks = {
+                constraint["name"]
+                for constraint in inspector.get_check_constraints(
+                    "inventory_movements",
+                    schema="public",
+                )
+            }
+            if not {
+                "chk_movement_type",
+                "ck_inventory_movements_snapshot_pair",
+                "ck_inventory_movements_snapshot_delta",
+                "ck_inventory_movements_adjustment_reason",
+                "ck_inventory_movements_sales_order_type",
+            }.issubset(movement_checks):
+                raise RuntimeError(
+                    "inventory movement constraint verification failed"
+                )
+
     except Exception as exc:
         print(
             "FAIL: post-migration verification failed ("
@@ -481,7 +591,7 @@ try:
     print("Current Alembic revision: " + current_revision)
     print("Legacy tables: 13 verified.")
     print("Internal sales-order tables: 2 verified.")
-    print("Users, products, categories, and suppliers migration columns: verified.")
+    print("Inventory movement audit columns, constraints, indexes, and sales-order foreign key: verified.")
     print("Development database targeted: NO.")
 
 finally:

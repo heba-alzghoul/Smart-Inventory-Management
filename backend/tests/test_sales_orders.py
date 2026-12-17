@@ -296,6 +296,13 @@ def test_confirmation_deducts_stock_and_creates_linked_out_movements(
     assert response.json()["status"] == "CONFIRMED"
     assert response.json()["confirmed_by"] == confirmer.id
     assert response.json()["confirmed_at"] is not None
+    order_movements = client.get(
+        "/api/v1/movements",
+        params={"sales_order_id": order_id},
+        headers=authorization_header(confirmer),
+    )
+    assert order_movements.status_code == 200
+    assert order_movements.json()["total"] == 2
     with sessions() as session:
         assert session.get(Product, first.id).quantity_on_hand == 6
         assert session.get(Product, second.id).quantity_on_hand == 5
@@ -307,6 +314,11 @@ def test_confirmation_deducts_stock_and_creates_linked_out_movements(
         assert len(movements) == 2
         assert all(movement.movement_type == "OUT" for movement in movements)
         assert all(movement.user_id == confirmer.id for movement in movements)
+        assert all(movement.sales_order_id == order_id for movement in movements)
+        assert {
+            (movement.quantity_before, movement.quantity_after)
+            for movement in movements
+        } == {(10, 6), (7, 5)}
         assert all(
             movement.reference_type == "INTERNAL_SALES_ORDER"
             for movement in movements
@@ -442,6 +454,11 @@ def test_repeated_confirmation_and_invalid_transitions_are_blocked(
         assert session.get(Product, product.id).quantity_on_hand == 3
         assert session.scalar(
             select(func.count()).select_from(InventoryMovement)
+        ) == 1
+        assert session.scalar(
+            select(func.count())
+            .select_from(InventoryMovement)
+            .where(InventoryMovement.sales_order_id == order_id)
         ) == 1
 
 

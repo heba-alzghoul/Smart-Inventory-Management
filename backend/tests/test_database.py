@@ -8,7 +8,14 @@ from sqlalchemy.orm import Session
 import app.db.session as database_session
 from app.db.session import create_db_engine
 from app.db.base import Base
-from app.models import Category, Product, Supplier, UserRole
+from app.models import (
+    Category,
+    InventoryMovement,
+    Product,
+    SalesOrder,
+    Supplier,
+    UserRole,
+)
 
 
 def test_user_model_metadata_has_required_columns_and_constraints() -> None:
@@ -243,6 +250,59 @@ def test_inventory_movement_metadata_has_expected_indexes() -> None:
         "created_at",
     )
     assert indexes["idx_inventory_movements_user_id"] == ("user_id",)
+    assert indexes["idx_inventory_movements_type_date"] == (
+        "movement_type",
+        "created_at",
+    )
+    assert indexes["idx_inventory_movements_sales_order_id"] == (
+        "sales_order_id",
+    )
+    assert indexes["uq_inventory_movements_sales_order_product"] == (
+        "sales_order_id",
+        "product_id",
+    )
+    unique_order_product = next(
+        index
+        for index in movements.indexes
+        if index.name == "uq_inventory_movements_sales_order_product"
+    )
+    assert unique_order_product.unique
+    assert str(
+        unique_order_product.dialect_options["postgresql"]["where"]
+    ) == "sales_order_id IS NOT NULL"
+
+
+def test_inventory_movement_metadata_preserves_nullable_legacy_snapshots() -> None:
+    movements = Base.metadata.tables["inventory_movements"]
+
+    assert movements.c.quantity_before.nullable
+    assert movements.c.quantity_after.nullable
+    assert movements.c.sales_order_id.nullable
+    assert {
+        constraint.name for constraint in movements.constraints
+    } >= {
+        "chk_movement_quantity",
+        "chk_movement_type",
+        "ck_inventory_movements_snapshot_pair",
+        "ck_inventory_movements_snapshot_delta",
+        "ck_inventory_movements_adjustment_reason",
+        "ck_inventory_movements_sales_order_type",
+        "fk_inventory_movements_sales_order",
+    }
+
+    sales_order_fk = next(
+        constraint
+        for constraint in movements.foreign_key_constraints
+        if constraint.name == "fk_inventory_movements_sales_order"
+    )
+    assert [element.target_fullname for element in sales_order_fk.elements] == [
+        "internal_sales_orders.id"
+    ]
+    assert sales_order_fk.ondelete == "RESTRICT"
+    assert InventoryMovement.sales_order.property.mapper.class_ is SalesOrder
+    assert SalesOrder.inventory_movements.property.mapper.class_ is InventoryMovement
+    assert not SalesOrder.inventory_movements.property.cascade.delete
+    assert SalesOrder.inventory_movements.property.passive_deletes == "all"
 
 
 def test_product_defaults_and_qr_token_are_generated() -> None:

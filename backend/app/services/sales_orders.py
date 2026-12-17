@@ -319,6 +319,7 @@ def confirm_sales_order(
                 notes=f"Fulfilled internal sales order {order.order_number}",
                 reference_type="INTERNAL_SALES_ORDER",
                 reference_id=order.id,
+                sales_order_id=order.id,
             )
 
         order.status = SalesOrderStatus.CONFIRMED.value
