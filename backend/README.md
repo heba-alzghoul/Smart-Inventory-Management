@@ -254,6 +254,61 @@ QR token; it does not embed product details or grant access. Scan clients can
 use that token with the existing authenticated
 `GET /api/v1/products/qr/{qr_token}` lookup endpoint.
 
+## Seven-day demand forecasts
+
+Forecasting is restricted to Admins and Inventory Managers. The API supports:
+
+- `GET /api/v1/forecasts/{product_id}?horizon_days=7` — seven daily predictions.
+- `GET /api/v1/forecasts/{product_id}/total` — the seven-day total.
+- `POST /api/v1/forecasts/batch` with `{"product_ids":[...]}` — per-product
+  available/unavailable results, up to 100 products.
+
+The horizon is fixed at seven consecutive days. The inference model is a
+direct multi-output `RandomForestRegressor`; it predicts all seven days from
+one historical feature row, avoiding recursive error accumulation. Features
+are the notebook's lags, rolling means, and calendar values, built only from
+information available before the forecast date. Predictions are nonnegative
+expected units and never change inventory.
+
+Application demand history is derived from `OUT` inventory movements. A
+product is eligible only when its SKU exactly matches a `StockCode` in the
+training metadata and it has 90 complete calendar days of history. Missing
+movement dates are treated as zero. Products with at least 80% zero-demand
+days in that window receive `FORECAST_UNAVAILABLE`: chronological validation
+showed the Random Forest had substantially worse WAPE for that intermittent
+group than a last-value baseline. Products without a mapping or enough history
+receive typed unavailable/insufficient-data errors. `OUT` movements may
+include non-customer issues, so these estimates are advisory.
+
+The seven-day model and its schema/StockCode metadata are
+`demand-forecasting/models/random_forest_7d.joblib` and
+`demand-forecasting/models/random_forest_7d.json`. The API validates the
+metadata, feature order, horizon, StockCode set, and scikit-learn version, and
+loads the trusted local artifact once during application startup. A missing
+or incompatible artifact leaves other APIs available and returns
+`FORECAST_UNAVAILABLE` for forecast requests. Set `FORECAST_MODEL_PATH` only
+to a trusted local artifact path; the matching JSON sidecar must be adjacent.
+
+To reproduce training and chronological evaluation from the repository root,
+activate the backend environment with the declared dependencies and run:
+
+```powershell
+python .\demand-forecasting\src\train_seven_day_model.py
+```
+
+The script uses a fixed random seed, samples training origins at seven-day
+intervals with staggered product offsets, and holds out twenty weekly origins
+starting 2011-07-17. On the available Online Retail II data (2009-12-15 through
+2011-12-08; 4,984 StockCodes), the direct Random Forest scored MAE 4.409,
+RMSE 29.308, and WAPE 114.907%. The last-value baseline scored MAE 4.574,
+RMSE 32.245, and WAPE 119.198%; the existing next-day model applied
+recursively scored MAE 4.664, RMSE 29.362, and WAPE 121.547%. For intermittent
+products, the direct model's WAPE was 188.320% versus 138.078% for last value;
+for more frequent products it was 102.051% versus 115.892%. These historical
+holdout results do not establish current accuracy; the training data is old,
+and current forecasts depend on recent, correctly mapped application movement
+history.
+
 JWT and CORS settings use the existing typed configuration. JWT signing reads
 `JWT_SECRET_KEY`, `JWT_ALGORITHM`, and `ACCESS_TOKEN_EXPIRE_MINUTES`.
 

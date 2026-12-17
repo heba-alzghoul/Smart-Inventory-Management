@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     jwt_secret_key: SecretStr = SecretStr("")
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = Field(default=30, ge=1)
+    forecast_model_path: Path = (
+        Path(__file__).resolve().parents[3]
+        / "demand-forecasting"
+        / "models"
+        / "random_forest_7d.joblib"
+    )
     cors_origins: list[str] = Field(
         default_factory=lambda: [
             "http://localhost:3000",
