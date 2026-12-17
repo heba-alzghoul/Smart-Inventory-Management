@@ -26,11 +26,11 @@ class Product(Base):
     __table_args__ = (
         CheckConstraint(
             "cost_price >= 0",
-            name="ck_products_cost_price_nonnegative",
+            name="chk_products_cost_price",
         ),
         CheckConstraint(
             "selling_price >= 0",
-            name="ck_products_selling_price_nonnegative",
+            name="chk_products_selling_price",
         ),
         CheckConstraint(
             "quantity_on_hand >= 0",

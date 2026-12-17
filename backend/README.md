@@ -108,6 +108,16 @@ tables contain records, because the required username, role, and product-field
 mappings cannot be inferred. Do not bypass these guards; define and review an
 explicit data migration before proceeding with populated tables.
 
+### Incrementally migrate the PostgreSQL test database
+
+For the existing `smart_inventory_test_db` database at revision
+`c7bac881ec22`, use the repository-root
+[`run_incremental_test_migration.ps1`](../run_incremental_test_migration.ps1).
+It prompts for credentials, verifies the database, schema, revision, and target
+index state, then applies and verifies the next Alembic revision. Do not use
+the root `run_test_migrations.ps1` for this existing database; that runner is
+for an empty schema.
+
 For later model changes, generate a revision with
 `alembic revision --autogenerate -m "describe change"`, review it, and apply it
 with `alembic upgrade head`. If a target has an unknown schema or migration

@@ -98,12 +98,33 @@ def test_product_model_metadata_has_required_columns_and_constraints() -> None:
     assert {
         constraint.name for constraint in products.constraints
     } >= {
-        "ck_products_cost_price_nonnegative",
-        "ck_products_selling_price_nonnegative",
+        "chk_products_cost_price",
+        "chk_products_selling_price",
         "ck_products_quantity_on_hand_nonnegative",
         "ck_products_minimum_stock_level_nonnegative",
     }
+    product_checks = {
+        constraint.name: str(constraint.sqltext)
+        for constraint in products.constraints
+        if constraint.name
+    }
+    assert product_checks["chk_products_cost_price"] == "cost_price >= 0"
+    assert product_checks["chk_products_selling_price"] == "selling_price >= 0"
     assert Product.__table__ is products
+
+
+def test_inventory_movement_metadata_has_expected_indexes() -> None:
+    movements = Base.metadata.tables["inventory_movements"]
+    indexes = {
+        index.name: tuple(column.name for column in index.columns)
+        for index in movements.indexes
+    }
+
+    assert indexes["idx_inventory_movements_product_date"] == (
+        "product_id",
+        "created_at",
+    )
+    assert indexes["idx_inventory_movements_user_id"] == ("user_id",)
 
 
 def test_product_defaults_and_qr_token_are_generated() -> None:

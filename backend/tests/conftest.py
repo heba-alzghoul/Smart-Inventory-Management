@@ -19,11 +19,26 @@ def postgres_test_engine() -> Iterator[Engine]:
     )
     try:
         with engine.connect() as connection:
-            current_database = connection.scalar(text("SELECT current_database()"))
+            current_database, current_schema, effective_schemas = connection.execute(
+                text("SELECT current_database(), current_schema(), current_schemas(false)")
+            ).one()
             if current_database != POSTGRES_TEST_DATABASE:
                 raise RuntimeError(
                     "PostgreSQL integration tests connected to an unexpected "
                     "database."
+                )
+            if current_schema != "public" or effective_schemas != ["public"]:
+                raise RuntimeError(
+                    "PostgreSQL integration tests require public as the only "
+                    "effective schema."
+                )
+            revisions = connection.execute(
+                text("SELECT version_num FROM public.alembic_version")
+            ).scalars().all()
+            if revisions != ["9d5a41c7b2e8"]:
+                raise RuntimeError(
+                    "PostgreSQL integration tests require Alembic revision "
+                    "9d5a41c7b2e8."
                 )
         yield engine
     finally:
