@@ -35,12 +35,8 @@ def _is_sku_unique_violation(error: IntegrityError) -> bool:
 def _ensure_unique_sku(
     session: Session,
     sku: str,
-    *,
-    exclude_product_id: int | None = None,
 ) -> None:
     query = select(Product.id).where(func.lower(Product.sku) == sku.lower())
-    if exclude_product_id is not None:
-        query = query.where(Product.id != exclude_product_id)
     if session.scalar(query.limit(1)) is not None:
         raise _sku_conflict()
 
@@ -134,12 +130,6 @@ def update_product(
         raise _product_not_found()
 
     changes = request.model_dump(exclude_unset=True)
-    if "sku" in changes:
-        _ensure_unique_sku(
-            session,
-            changes["sku"],
-            exclude_product_id=product.id,
-        )
     for field, value in changes.items():
         setattr(product, field, value)
 

@@ -200,7 +200,7 @@ def test_product_listing_search_filter_pagination_and_qr_lookup(
     assert client.get(f"/api/v1/products/qr/{qr_token}").status_code == 401
 
 
-def test_product_update_rejects_duplicate_sku_and_inventory_edits(
+def test_product_update_rejects_sku_and_inventory_edits(
     api: tuple[TestClient, sessionmaker[Session]],
 ) -> None:
     client, sessions = api
@@ -239,7 +239,13 @@ def test_product_update_rejects_duplicate_sku_and_inventory_edits(
         json={"sku": "WIDGET-1"},
         headers=manager_headers,
     )
-    assert duplicate_update.status_code == 409
+    unique_sku_update = client.patch(
+        f"/api/v1/products/{first['id']}",
+        json={"sku": "WIDGET-3"},
+        headers=manager_headers,
+    )
+    assert duplicate_update.status_code == 422
+    assert unique_sku_update.status_code == 422
 
     inventory_edit = client.patch(
         f"/api/v1/products/{first['id']}",
@@ -256,6 +262,9 @@ def test_product_update_rejects_duplicate_sku_and_inventory_edits(
     assert valid_update.status_code == 200
     assert valid_update.json()["name"] == "Updated Widget"
     assert valid_update.json()["description"] is None
+    with sessions() as session:
+        assert session.get(Product, first["id"]).sku == "WIDGET-1"
+        assert session.get(Product, second["id"]).sku == "WIDGET-2"
 
     forbidden_update = client.patch(
         f"/api/v1/products/{first['id']}",
@@ -271,6 +280,7 @@ def test_product_update_rejects_duplicate_sku_and_inventory_edits(
         {"cost_price": "-0.01"},
         {"selling_price": "-0.01"},
         {"minimum_stock_level": -1},
+        {"minimum_stock_level": 2_147_483_648},
     ],
 )
 def test_product_creation_validates_prices_and_stock_threshold(
@@ -291,6 +301,90 @@ def test_product_creation_validates_prices_and_stock_threshold(
     )
 
     assert response.status_code == 422
+
+
+def test_product_creation_requires_sku(
+    api: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, sessions = api
+    manager = insert_user(
+        sessions,
+        username="manager",
+        role=UserRole.INVENTORY_MANAGER,
+    )
+    payload = product_payload()
+    del payload["sku"]
+
+    response = client.post(
+        "/api/v1/products",
+        json=payload,
+        headers=authorization_header(manager),
+    )
+
+    assert response.status_code == 422
+
+
+def test_product_creation_accepts_maximum_stock_threshold(
+    api: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, sessions = api
+    manager = insert_user(
+        sessions,
+        username="manager",
+        role=UserRole.INVENTORY_MANAGER,
+    )
+
+    response = client.post(
+        "/api/v1/products",
+        json=product_payload(minimum_stock_level=2_147_483_647),
+        headers=authorization_header(manager),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["minimum_stock_level"] == 2_147_483_647
+
+
+def test_product_update_validates_stock_threshold_range(
+    api: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, sessions = api
+    manager = insert_user(
+        sessions,
+        username="manager",
+        role=UserRole.INVENTORY_MANAGER,
+    )
+    headers = authorization_header(manager)
+    created = client.post(
+        "/api/v1/products",
+        json=product_payload(),
+        headers=headers,
+    ).json()
+
+    maximum = client.patch(
+        f"/api/v1/products/{created['id']}",
+        json={"minimum_stock_level": 2_147_483_647},
+        headers=headers,
+    )
+    negative = client.patch(
+        f"/api/v1/products/{created['id']}",
+        json={"minimum_stock_level": -1},
+        headers=headers,
+    )
+    excessive = client.patch(
+        f"/api/v1/products/{created['id']}",
+        json={"minimum_stock_level": 2_147_483_648},
+        headers=headers,
+    )
+
+    assert maximum.status_code == 200
+    assert maximum.json()["minimum_stock_level"] == 2_147_483_647
+    assert negative.status_code == 422
+    assert excessive.status_code == 422
+    with sessions() as session:
+        assert (
+            session.get(Product, created["id"]).minimum_stock_level
+            == 2_147_483_647
+        )
 
 
 def test_delete_deactivates_product_and_preserves_record(

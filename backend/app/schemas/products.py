@@ -11,6 +11,9 @@ from pydantic import (
 )
 
 
+POSTGRES_INTEGER_MAX = 2_147_483_647
+
+
 class ProductCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -20,7 +23,11 @@ class ProductCreate(BaseModel):
     category: str = Field(min_length=1, max_length=100)
     cost_price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     selling_price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
-    minimum_stock_level: int = Field(default=0, ge=0)
+    minimum_stock_level: int = Field(
+        default=0,
+        ge=0,
+        le=POSTGRES_INTEGER_MAX,
+    )
 
     @field_validator("name", "sku", "category", mode="before")
     @classmethod
@@ -32,7 +39,6 @@ class ProductUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
-    sku: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = None
     category: str | None = Field(default=None, min_length=1, max_length=100)
     cost_price: Decimal | None = Field(
@@ -47,9 +53,13 @@ class ProductUpdate(BaseModel):
         max_digits=12,
         decimal_places=2,
     )
-    minimum_stock_level: int | None = Field(default=None, ge=0)
+    minimum_stock_level: int | None = Field(
+        default=None,
+        ge=0,
+        le=POSTGRES_INTEGER_MAX,
+    )
 
-    @field_validator("name", "sku", "category", mode="before")
+    @field_validator("name", "category", mode="before")
     @classmethod
     def strip_required_text(cls, value: object) -> object:
         return value.strip() if isinstance(value, str) else value
