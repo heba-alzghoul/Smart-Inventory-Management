@@ -18,6 +18,7 @@ from app.services.inventory_movements import list_product_movements
 from app.services.products import (
     create_product,
     deactivate_product,
+    generate_product_qr_png,
     get_product,
     get_product_by_qr_token,
     list_products,
@@ -85,6 +86,33 @@ def get_product_by_qr(
     session: Session = Depends(get_db),
 ) -> ProductResponse:
     return get_product_by_qr_token(session, str(qr_token))
+
+
+@router.get(
+    "/{product_id}/qr",
+    response_class=Response,
+    summary="Get a product QR code as a PNG image",
+    response_description="PNG image encoding the product's opaque QR token.",
+    responses={
+        200: {
+            "content": {
+                "image/png": {
+                    "schema": {"type": "string", "format": "binary"},
+                }
+            }
+        }
+    },
+    dependencies=[Depends(get_active_user)],
+)
+def get_product_qr(
+    product_id: int = Path(ge=1),
+    session: Session = Depends(get_db),
+) -> Response:
+    return Response(
+        content=generate_product_qr_png(session, product_id),
+        media_type="image/png",
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @router.get(

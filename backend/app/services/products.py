@@ -1,3 +1,6 @@
+from io import BytesIO
+
+import qrcode
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
@@ -148,6 +151,14 @@ def get_product_by_qr_token(session: Session, qr_token: str) -> Product:
     if product is None:
         raise _product_not_found()
     return product
+
+
+def generate_product_qr_png(session: Session, product_id: int) -> bytes:
+    product = get_product(session, product_id)
+    image = qrcode.make(product.qr_token)
+    output = BytesIO()
+    image.save(output, format="PNG")
+    return output.getvalue()
 
 
 def create_product(session: Session, request: ProductCreate) -> Product:

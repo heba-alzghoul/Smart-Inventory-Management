@@ -1,10 +1,9 @@
 # Smart Inventory Backend
 
-This directory contains the backend foundation, User, Product, Category,
-Supplier, and Inventory Movement persistence models, authentication,
-role-based user account management, and Product Management, Inventory
-Adjustment/Audit History, and internal Sales Order APIs. Forecasting is not
-implemented.
+This directory contains the User, Product, Category, Supplier, and Inventory
+Movement persistence models, authentication, role-based user account
+management, Product Management, Inventory Adjustment/Audit History, internal
+Sales Order, Dashboard, and product QR APIs. Forecasting is not implemented.
 
 ## Python environment
 
@@ -237,6 +236,23 @@ Endpoints:
 - `POST /api/v1/sales-orders/{order_id}/confirm` — atomically fulfill a draft.
 - `POST /api/v1/sales-orders/{order_id}/cancel` — cancel a draft without
   changing stock.
+
+## Dashboard and product QR codes
+
+`GET /api/v1/dashboard/summary` is available to every authenticated role. It
+returns active product, category, and supplier counts; the count of active
+products where `quantity_on_hand <= minimum_stock_level`; and the sum of
+on-hand quantities for active products. The response also includes the
+paginated low-stock products with category and optional supplier display names.
+Use `page` (default 1), `page_size` (default 50, maximum 100), and `search`
+(case-insensitive product name or SKU match) to browse that list. Inactive
+products are excluded from both the summary and low-stock results.
+
+`GET /api/v1/products/{product_id}/qr` returns an authenticated `image/png`
+for any active product. The image contains only the product's existing opaque
+QR token; it does not embed product details or grant access. Scan clients can
+use that token with the existing authenticated
+`GET /api/v1/products/qr/{qr_token}` lookup endpoint.
 
 JWT and CORS settings use the existing typed configuration. JWT signing reads
 `JWT_SECRET_KEY`, `JWT_ALGORITHM`, and `ACCESS_TOKEN_EXPIRE_MINUTES`.
